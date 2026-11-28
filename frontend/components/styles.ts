@@ -7,6 +7,10 @@ export const SIDEBAR_STYLES = `
   overflow-x: hidden;
 }
 
+.plm-side button {
+  box-sizing: border-box !important;
+}
+
 .plm-side-head {
   display: flex;
   align-items: center;
@@ -95,8 +99,8 @@ export const MODAL_STYLES = `
   padding: 0 !important;
   margin: 0 !important;
   max-width: none !important;
-  width: 100% !important;
-  height: 100% !important;
+  width: auto !important;
+  background: #1c2028 !important;
   overflow: hidden !important;
 }
 
@@ -104,21 +108,17 @@ export const MODAL_STYLES = `
   padding: 0 !important;
   margin: 0 !important;
   max-width: none !important;
-  width: 100% !important;
-  height: 100% !important;
 }
 
 .plm-modal-fallback {
   background: #1c2028;
-  width: 100%;
-  height: 100%;
 }
 
 .plm-modal-root {
-  width: 100%;
-  min-width: min(860px, 94vw);
-  height: 100%;
-  min-height: min(620px, 86vh);
+  width: min(880px, 92vw);
+  max-width: 880px;
+  height: min(680px, 86vh);
+  max-height: 86vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -137,6 +137,7 @@ export const MODAL_STYLES = `
 .plm-modal-root button,
 .plm-modal-root input {
   -webkit-app-region: no-drag;
+  box-sizing: border-box !important;
 }
 
 .plm-modal-header {
@@ -203,6 +204,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   line-height: 1.25 !important;
   background: transparent !important;
   border: none !important;
@@ -239,7 +242,7 @@ export const MODAL_STYLES = `
 }
 
 .plm-nav {
-  width: 212px;
+  width: 204px;
   flex-shrink: 0;
   background: #15181f;
   border-right: 1px solid rgba(255, 255, 255, 0.07);
@@ -266,6 +269,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
@@ -342,6 +347,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   border: none !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -397,6 +404,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   border: none !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -486,6 +495,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: 24px !important;
   min-height: 24px !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   padding: 0 9px !important;
   border-radius: 4px !important;
   border: 1px solid rgba(255, 255, 255, 0.18) !important;
@@ -507,6 +518,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   border: none !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -642,6 +655,8 @@ export const MODAL_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
 }
 
 .plm-option-row[data-disabled="true"] {
@@ -654,12 +669,8 @@ export const MODAL_STYLES = `
 }
 
 .plm-row-below {
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.plm-row-below--slider {
   padding: 4px 12px 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .plm-label-row {
@@ -697,6 +708,8 @@ export const MODAL_STYLES = `
   min-width: 18px !important;
   height: 18px !important;
   min-height: 18px !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   border-radius: 50% !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   background: transparent !important;
@@ -757,6 +770,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   border: none !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -795,11 +810,13 @@ export const MODAL_STYLES = `
   min-width: 0;
 }
 
-.plm-text-control div,
+.plm-text-control > div,
+.plm-text-control div:has(> input),
 .plm-text-control input {
   width: 100% !important;
   max-width: 100% !important;
   min-width: 0 !important;
+  margin: 0 !important;
   box-sizing: border-box !important;
 }
 
@@ -816,11 +833,11 @@ export const MODAL_STYLES = `
   min-width: 0;
 }
 
-.plm-res-preset div,
-.plm-res-preset button {
+.plm-res-preset > * {
   width: 100% !important;
   max-width: 100% !important;
   min-width: 0 !important;
+  margin: 0 !important;
   box-sizing: border-box !important;
 }
 
@@ -831,18 +848,25 @@ export const MODAL_STYLES = `
 }
 
 .plm-res-num {
-  width: 84px;
-  flex-shrink: 0;
+  width: 82px;
+  flex: 0 0 82px;
   min-width: 0;
+  overflow: hidden;
 }
 
-.plm-res-num div,
+.plm-res-num > div,
+.plm-res-num div:has(> input),
 .plm-res-num input {
   width: 100% !important;
   max-width: 100% !important;
   min-width: 0 !important;
+  margin: 0 !important;
   box-sizing: border-box !important;
   text-align: center;
+}
+
+.plm-res-num input {
+  padding: 6px 8px !important;
 }
 
 .plm-empty-hint {
@@ -879,6 +903,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   background: #171c25 !important;
   box-shadow: none !important;
@@ -905,6 +931,7 @@ export const MODAL_STYLES = `
 .plm-modal-footer {
   flex-shrink: 0;
   width: 100%;
+  min-width: 0;
   padding: 10px 18px 12px 18px;
   background: #141820;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -915,6 +942,8 @@ export const MODAL_STYLES = `
 }
 
 .plm-cmd-bar {
+  width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -956,6 +985,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: 24px !important;
   min-height: 24px !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   padding: 0 9px !important;
   border-radius: 4px !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
@@ -1021,6 +1052,8 @@ export const MODAL_STYLES = `
   min-width: 0 !important;
   height: 32px !important;
   min-height: 32px !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
   padding: 0 14px !important;
   font-size: 12.5px !important;
   line-height: 1 !important;
