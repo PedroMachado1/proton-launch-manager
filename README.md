@@ -17,13 +17,17 @@ Setting up `PROTON_*` variables, `gamemoderun`, `mangohud`, and `gamescope` flag
 
 *The **Launch** button in Steam's game action bar — the green dot indicates active managed options for the game.*
 
-![Proton Salkim tab in the Launch Manager modal with live command preview](docs/screenshots/modal-proton-salkim.png)
-
-*Main modal with `Global / Custom / Disabled` scopes, inline `?` help, `EN / PT` language switch, and live command preview.*
-
-| Gamescope | Performance |
+| Proton Salkim | GE-Proton / General |
 | :---: | :---: |
-| ![Gamescope tab with internal/output resolution presets and 180Hz limit](docs/screenshots/modal-gamescope.png) | ![Performance tab with GameMode, MangoHud, OBS capture, shader cache, and FPS limiter](docs/screenshots/modal-performance.png) |
+| ![Proton Salkim tab in the Launch Manager modal with live command preview](docs/screenshots/modal-proton-salkim.png) | ![GE-Proton / General tab with FSR 4, MLFG, XeSS, and NVIDIA NVAPI toggles](docs/screenshots/modal-ge-proton.png) |
+
+| Performance | Gamescope |
+| :---: | :---: |
+| ![Performance tab with GameMode, MangoHud, OBS Vulkan capture, shader cache, and FPS limiters](docs/screenshots/modal-performance.png) | ![Gamescope tab with internal and output resolution presets and numeric dimensions](docs/screenshots/modal-gamescope.png) |
+
+| Mods & DLLs | Extra Arguments |
+| :---: | :---: |
+| ![Mods & DLLs tab for WINEDLLOVERRIDES with one-click preset chips](docs/screenshots/modal-mods-dlls.png) | ![Extra Arguments tab preserving per-game arguments and custom prefixes](docs/screenshots/modal-extra-args.png) |
 
 ## How it works
 

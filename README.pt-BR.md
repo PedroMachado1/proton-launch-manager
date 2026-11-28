@@ -17,13 +17,17 @@ Montar variáveis `PROTON_*`, `gamemoderun`, `mangohud` e flags do `gamescope` n
 
 *Botão **Launch** integrado à barra de ações do jogo na Steam — o ponto verde indica opções gerenciadas ativas.*
 
-![Aba Proton Salkim no modal do Launch Manager com preview do comando ao vivo](docs/screenshots/modal-proton-salkim.png)
-
-*Modal principal com escopos `Global / Custom / Disabled`, ajuda `?`, seletor `EN / PT` e preview do comando em tempo real.*
-
-| Gamescope | Performance |
+| Proton Salkim | GE-Proton / Geral |
 | :---: | :---: |
-| ![Aba Gamescope com resoluções interna/saída e limite de 180Hz](docs/screenshots/modal-gamescope.png) | ![Aba Performance com GameMode, MangoHud, captura OBS, cache de shaders e limitador de FPS](docs/screenshots/modal-performance.png) |
+| ![Aba Proton Salkim no modal do Launch Manager com preview do comando ao vivo](docs/screenshots/modal-proton-salkim.png) | ![Aba GE-Proton / Geral com toggles de FSR 4, MLFG, XeSS e NVIDIA NVAPI](docs/screenshots/modal-ge-proton.png) |
+
+| Performance | Gamescope |
+| :---: | :---: |
+| ![Aba Performance com GameMode, MangoHud, captura OBS Vulkan, cache de shaders e limitadores de FPS](docs/screenshots/modal-performance.png) | ![Aba Gamescope com presets de resolução interna/saída e dimensões numéricas](docs/screenshots/modal-gamescope.png) |
+
+| Mods & DLLs | Argumentos Extras |
+| :---: | :---: |
+| ![Aba Mods & DLLs para WINEDLLOVERRIDES com chips de presets rápidos](docs/screenshots/modal-mods-dlls.png) | ![Aba Argumentos Extras preservando argumentos do jogo e prefixos manuais](docs/screenshots/modal-extra-args.png) |
 
 ## Como funciona
 
