@@ -1,7 +1,8 @@
 import { definePlugin } from '@steambrew/client';
 import { LaunchManagerModal } from './components/LaunchManagerModal';
 import { PluginSettingsPanel } from './components/PluginSettingsPanel';
-import { loadProfilesStore } from './services/profileStorage';
+import { getUiStrings } from './domain/i18n';
+import { getCurrentLanguage, loadProfilesStore } from './services/profileStorage';
 import { startActionBarInjector, type ActionBarInjectorHandle } from './steam/actionBarInjector';
 import { openLaunchModal } from './steam/modalHost';
 
@@ -39,8 +40,9 @@ export default definePlugin(() => {
   };
 
   const openGlobalEditor = () => {
+    const title = getUiStrings(getCurrentLanguage()).plugin.globalWindowTitle;
     openLaunchModal(<LaunchManagerModal initialView="global" />, {
-      title: 'Proton & Gamescope Launch Manager — Perfil Global',
+      title,
       width: 940,
       height: 760,
     });
@@ -54,7 +56,7 @@ export default definePlugin(() => {
   try {
     injector = startActionBarInjector(openForApp);
   } catch (err) {
-    console.warn('[ProtonLaunchManager] Falha ao iniciar injetor da barra de ações:', err);
+    console.warn('[ProtonLaunchManager] Failed to start action bar injector:', err);
   }
 
   loadProfilesStore()
@@ -62,7 +64,7 @@ export default definePlugin(() => {
       injector.refreshAll();
     })
     .catch((err) => {
-      console.warn('[ProtonLaunchManager] Falha ao carregar perfis na inicialização:', err);
+      console.warn('[ProtonLaunchManager] Failed to load profiles on startup:', err);
     });
 
   return {

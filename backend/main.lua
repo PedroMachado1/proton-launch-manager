@@ -13,7 +13,7 @@ local function get_config_dir()
 	else
 		local home = os.getenv("HOME")
 		if not home or home == "" then
-			return nil, "Variavel de ambiente HOME nao definida"
+			return nil, "HOME environment variable is not set"
 		end
 		base = home:gsub("/+$", "") .. "/.config"
 	end
@@ -34,11 +34,11 @@ local function rename_file(src, dst)
 		if ok then
 			return true, nil
 		end
-		return false, err or "Falha ao renomear arquivo via fs.rename"
+		return false, err or "Failed to rename file via fs.rename"
 	end
 	local ok, err = os.rename(src, dst)
 	if not ok then
-		return false, err or "Falha ao renomear arquivo via os.rename"
+		return false, err or "Failed to rename file via os.rename"
 	end
 	return true, nil
 end
@@ -48,7 +48,7 @@ end
 function get_storage_path()
 	local _, path, err = resolve_profiles_path()
 	if not path then
-		return { ok = false, error = err or "Caminho indisponivel" }
+		return { ok = false, error = err or "Path unavailable" }
 	end
 	return { ok = true, path = path }
 end
@@ -67,14 +67,14 @@ function load_profiles()
 
 	local file, open_err = io.open(path, "rb")
 	if not file then
-		return { ok = false, exists = true, raw = "", path = path, error = tostring(open_err or "Falha ao abrir profiles.json") }
+		return { ok = false, exists = true, raw = "", path = path, error = tostring(open_err or "Failed to open profiles.json") }
 	end
 
 	local content, read_err = file:read("*a")
 	file:close()
 
 	if content == nil then
-		return { ok = false, exists = true, raw = "", path = path, error = tostring(read_err or "Falha ao ler profiles.json") }
+		return { ok = false, exists = true, raw = "", path = path, error = tostring(read_err or "Failed to read profiles.json") }
 	end
 
 	return { ok = true, exists = true, raw = content, path = path }
@@ -90,59 +90,59 @@ function save_profiles(payload_json)
 	end
 
 	if type(raw) ~= "string" or raw == "" then
-		return { ok = false, error = "Payload JSON invalido ou vazio" }
+		return { ok = false, error = "Invalid or empty JSON payload" }
 	end
 
 	if #raw > MAX_PAYLOAD_BYTES then
-		return { ok = false, error = "Payload excede o limite de 4 MiB" }
+		return { ok = false, error = "Payload exceeds the 4 MiB limit" }
 	end
 
 	local decode_ok, decode_res = pcall(json.decode, raw)
 	if not decode_ok or type(decode_res) ~= "table" then
-		return { ok = false, error = "Payload nao e um objeto JSON valido" }
+		return { ok = false, error = "Payload is not a valid JSON object" }
 	end
 
 	local dir, path, path_err = resolve_profiles_path()
 	if not dir or not path then
-		return { ok = false, error = path_err or "Falha ao resolver caminho de configuracao" }
+		return { ok = false, error = path_err or "Failed to resolve configuration path" }
 	end
 
 	if not fs.exists(dir) then
 		local created, create_err = fs.create_directories(dir)
 		if (not created and create_err) or not fs.exists(dir) then
-			return { ok = false, path = path, error = tostring(create_err or "Falha ao criar diretorio de configuracao") }
+			return { ok = false, path = path, error = tostring(create_err or "Failed to create configuration directory") }
 		end
 	end
 
 	local tmp_path = path .. ".tmp"
 	local file, open_err = io.open(tmp_path, "wb")
 	if not file then
-		return { ok = false, path = path, error = tostring(open_err or "Falha ao abrir arquivo temporario") }
+		return { ok = false, path = path, error = tostring(open_err or "Failed to open temporary file") }
 	end
 
 	local wrote, write_err = file:write(raw)
 	local closed, close_err = file:close()
 	if not wrote or not closed then
 		pcall(fs.remove, tmp_path)
-		return { ok = false, path = path, error = tostring(write_err or close_err or "Falha ao gravar arquivo temporario") }
+		return { ok = false, path = path, error = tostring(write_err or close_err or "Failed to write temporary file") }
 	end
 
 	local renamed, rename_err = rename_file(tmp_path, path)
 	if not renamed then
 		pcall(fs.remove, tmp_path)
-		return { ok = false, path = path, error = tostring(rename_err or "Falha ao concluir gravacao atomica") }
+		return { ok = false, path = path, error = tostring(rename_err or "Failed to complete atomic write") }
 	end
 
 	return { ok = true, path = path }
 end
 
 local function on_load()
-	logger:info("Proton & Gamescope Launch Manager backend carregado (Millennium " .. tostring(millennium.version()) .. ")")
+	logger:info("Proton & Gamescope Launch Manager backend loaded (Millennium " .. tostring(millennium.version()) .. ")")
 	millennium.ready()
 end
 
 local function on_unload()
-	logger:info("Proton & Gamescope Launch Manager backend descarregado")
+	logger:info("Proton & Gamescope Launch Manager backend unloaded")
 end
 
 return {

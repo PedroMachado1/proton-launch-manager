@@ -1,6 +1,7 @@
 import { findClass, findClassModule, Router } from '@steambrew/client';
-import { isAppIndicatorActive } from '../domain/profiles';
-import { getCachedStore, subscribeProfilesStore } from '../services/profileStorage';
+import { getUiStrings } from '../domain/i18n';
+import { isAppIndicatorActive, normalizeLanguage } from '../domain/profiles';
+import { getCachedStore, getCurrentLanguage, subscribeProfilesStore } from '../services/profileStorage';
 import {
   extractAppIdFromAssetUrl,
   extractAppIdFromFiber,
@@ -371,8 +372,9 @@ function createLaunchButton(
     : 'plm-launch-btn plm-launch-btn--standalone';
   btn.setAttribute('role', 'button');
   btn.tabIndex = 0;
-  btn.title = 'Gerenciador Proton & Gamescope';
-  btn.setAttribute('aria-label', 'Gerenciador Proton & Gamescope');
+  const actionStrings = getUiStrings(getCurrentLanguage()).actionBar;
+  btn.title = actionStrings.buttonTitle;
+  btn.setAttribute('aria-label', actionStrings.buttonTitle);
 
   const inner = doc.createElement('div');
   inner.className = 'plm-launch-btn__inner';
@@ -408,7 +410,7 @@ function createLaunchButton(
 
   const badgeSpan = doc.createElement('span');
   badgeSpan.className = 'plm-launch-btn__badge';
-  badgeSpan.title = 'Configuração ativa no Proton & Gamescope Launch Manager';
+  badgeSpan.title = actionStrings.badgeActiveTitle;
 
   inner.append(iconSvg, labelSpan, badgeSpan);
   btn.append(inner);
@@ -453,6 +455,7 @@ export function startActionBarInjector(
 
       ensureStyleInjected(doc);
       const store = getCachedStore();
+      const actionStrings = getUiStrings(normalizeLanguage(store.language)).actionBar;
       const validContainers = new Set(targets.map((t) => t.container));
 
       doc.querySelectorAll(`[${BUTTON_ATTR}]`).forEach((existing) => {
@@ -478,7 +481,7 @@ export function startActionBarInjector(
         const levelKey = `L${target.level}:${appId}`;
         if (loggedTargetLevel !== levelKey) {
           loggedTargetLevel = levelKey;
-          console.info(`[ProtonLaunchManager] Botão Launch vinculado (${levelKey})`);
+          console.info(`[ProtonLaunchManager] Launch button attached (${levelKey})`);
         }
 
         const active = isAppIndicatorActive(store, appId);
@@ -490,10 +493,20 @@ export function startActionBarInjector(
           if (existing.style.order !== target.order) {
             existing.style.order = target.order;
           }
-          const btn = existing.querySelector('.plm-launch-btn');
+          const btn = existing.querySelector('.plm-launch-btn') as HTMLElement | null;
           const nextActive = active ? 'true' : 'false';
-          if (btn && btn.getAttribute('data-active') !== nextActive) {
-            btn.setAttribute('data-active', nextActive);
+          if (btn) {
+            if (btn.getAttribute('data-active') !== nextActive) {
+              btn.setAttribute('data-active', nextActive);
+            }
+            if (btn.title !== actionStrings.buttonTitle) {
+              btn.title = actionStrings.buttonTitle;
+              btn.setAttribute('aria-label', actionStrings.buttonTitle);
+            }
+          }
+          const badge = existing.querySelector('.plm-launch-btn__badge') as HTMLElement | null;
+          if (badge && badge.title !== actionStrings.badgeActiveTitle) {
+            badge.title = actionStrings.badgeActiveTitle;
           }
           continue;
         }

@@ -1,143 +1,52 @@
-<h1 align="center">Proton &amp; Gamescope Launch Manager</h1>
+# Proton & Gamescope Launch Manager
 
-<p align="center"><strong>Launch Options da Steam no Linux, sem tentativa e erro.</strong><br>Plugin Millennium v3 para gerenciar flags do Proton-Salkim (Wineland), GE-Proton, Proton Oficial e Gamescope.</p>
+Um plugin para [Millennium](https://steambrew.app) no cliente desktop da Steam para Linux que adiciona um editor visual de **Launch Options** diretamente na barra de ações de cada jogo.
 
-<p align="center">
-  <a href="#instalação"><strong>Instalação</strong></a> ·
-  <a href="#configuração-e-perfis">Configuração</a> ·
-  <a href="#uso-e-fluxo-na-steam">Uso &amp; Fluxo</a> ·
-  <a href="#guias-e-arquitetura">Arquitetura</a> ·
-  <a href="README.md">English</a>
-</p>
+Read in [English](README.md).
 
-<p align="center">
-  <a href="package.json"><img src="https://img.shields.io/badge/Built_with-TypeScript_%2B_React-3584e4" alt="Built with TypeScript and React"></a>
-  <a href="plugin.json"><img src="https://img.shields.io/badge/Millennium_v3-Lua_Backend-24292f" alt="Millennium v3 with Lua backend"></a>
-  <a href="#instalação"><img src="https://img.shields.io/badge/Platform-Linux_(Steam_Desktop)-4f9a65" alt="Linux Steam Desktop"></a>
-</p>
+Montar variáveis `PROTON_*`, `gamemoderun`, `mangohud` e flags do `gamescope` na caixa de texto de uma única linha da Steam fica difícil de ler e fácil de quebrar rapidamente. Este plugin abre um modal organizado ao lado dos ícones do jogo, permite alternar opções curadas com ajuda contextual `?`, exibe o comando montado em tempo real e aplica diretamente na Steam.
 
-O Proton &amp; Gamescope Launch Manager injeta um botão **Launch** diretamente na barra de ações de cada jogo no cliente desktop da Steam via **Millennium v3**. Ele faz parsing reverso das Launch Options já configuradas, oferece catálogo completo com ajuda contextual (`?`), exibe preview em tempo real do comando final e persiste perfis globais ou por jogo atomicamente via backend LuaJIT.
+- **Quatro seções curadas**: cobre **Proton Wineland (Salkim)** (`PROTON_UPSCALER_UPGRADE`, `PROTON_HUD`, OptiScaler, RADV, baixa latência DXVK), **Proton Oficial / GE-Proton** (`PROTON_FSR4_UPGRADE`, `PROTON_ENABLE_WAYLAND`, HDR, NTSync), **Performance** (`gamemoderun`, `mangohud`, `DXVK_FRAME_RATE`, cache de shaders de 12 GB) e **Gamescope** (resoluções interna/saída, taxa de Hz, VRR, immediate flips, HDR, filtros FSR/NIS e captura de cursor).
+- **Escopos Global, Personalizado e Desativado**: compartilhe um perfil global padrão mantendo argumentos extras por jogo, personalize um jogo específico com um clique ou desative as flags gerenciadas de forma limpa. Sincronize alterações globais em lote para todos os jogos vinculados.
+- **Ajuda `?` integrada e preview ao vivo**: cada controle explica exatamente o que a variável faz, quando usar e alertas de conflito/Anti-Cheat, além de cópia rápida e edição manual do comando.
+- **Inglês por padrão com opção em Português (`pt-BR`)**: troque o idioma na hora pela barra lateral do modal ou pelo painel do plugin no Millennium.
 
-A documentação está disponível em [English](README.md) e **Português (PT-BR)**.
+## Como funciona
 
-<details>
-<summary><strong>Ver arquitetura do plugin</strong></summary>
+O plugin executa uma interface React dentro da Steam Desktop junto a um backend leve em LuaJIT para persistência dos perfis:
 
-```mermaid
-flowchart TD
-    A[Página do Jogo na Steam] -->|actionBarInjector.ts| B[Botão Launch + Indicador Ativo]
-    B -->|modalHost.ts| C[LaunchManagerModal.tsx]
-
-    C --> D1[commandParser.ts: Parser Reverso]
-    C --> D2[profiles.ts: Resolução Global / Custom / Disabled]
-    C --> D3[commandBuilder.ts: Montagem Estrita do Comando]
-
-    D3 -->|steamApps.ts| E1[SteamClient.Apps Launch Options]
-    D2 -->|profileStorage.ts RPC| E2[backend/main.lua]
-    E2 -->|Escrita Atômica| E3["~/.config/millennium/plugins/launch-manager/profiles.json"]
-```
-
-</details>
-
-[Funcionalidades](#sua-biblioteca-steam-sob-controle) · [Instalação](#instalação) · [Configuração](#configuração-e-perfis) · [Uso & Fluxo](#uso-e-fluxo-na-steam) · [Guias e Arquitetura](#guias-e-arquitetura)
-
-## Sua biblioteca Steam, sob controle
-
-| Funcionalidade | O que o Launch Manager faz |
-|---|---|
-| **Botão na barra do jogo** | Injeta o botão **Launch** ao lado dos controles da direita (Engrenagem, `i`, Coração) na página de detalhes do jogo, com ponto verde indicador quando há configuração ativa. |
-| **Escopo Global vs. por Jogo** | Suporta **Padrão Global** (herda o perfil global mantendo `extraArgs` do jogo), **Personalizado para este Jogo** (perfil por `AppID`, com opção de clonar o Global) e **Desativado para este Jogo** (remove flags gerenciadas preservando argumentos extras). |
-| **Sincronização em lote** | Botão **Aplicar Perfil Global a todos os jogos configurados** para atualizar vários jogos de uma vez. |
-| **Catálogo em 4 seções** | Cobre **Proton Wineland (Salkim)** (`PROTON_UPSCALER_UPGRADE`, `PROTON_HUD`, OptiScaler, RADV, Low Latency), **GE-Proton / Oficial** (`PROTON_FSR4_UPGRADE`, `PROTON_ENABLE_WAYLAND`, HDR, NTSync), **Performance** (`gamemoderun`, `mangohud`, `DXVK_FRAME_RATE`, cache ilimitado) e **Gamescope** (resoluções, taxa de atualização, adaptive sync, immediate flips, HDR, FSR/NIS). |
-| **Ajuda `?` e alertas** | Cada opção possui popover `?` em Português com variável/flag exata, recomendação prática e alertas (ex: Anti-Cheat no OptiScaler, RDNA 4, conflito `PROTON_HUD` + `mangohud`). |
-| **Parser reverso shell-aware** | Ao abrir um jogo com argumentos manuais na Steam, reconhece automaticamente as flags suportadas e preserva argumentos desconhecidos (`-dx11`, `-dx12`, `+fps_max 0`, prefixos customizados). |
-| **Persistência atômica em LuaJIT** | Salva perfis em `~/.config/millennium/plugins/launch-manager/profiles.json` via backend Lua do Millennium v3 (`backend/main.lua`), com backup automático em `localStorage` em caso de erro em disco. |
+1. Injeta o botão **Launch** na barra de ações da página do jogo (com indicador verde sempre que há um perfil global ou personalizado ativo para aquele `AppID`).
+2. Lê as Launch Options atuais via `SteamClient.Apps` e faz parsing reverso shell-aware, preservando flags próprias do jogo (`-dx11`, `-dx12`, `+fps_max 0`) e prefixos manuais.
+3. Monta o comando final em ordem determinística e aplica na Steam ao salvar.
+4. Salva os perfis atomicamente em `~/.config/millennium/plugins/launch-manager/profiles.json` via `backend/main.lua` (com fallback em `localStorage` caso haja erro em disco), sem fazer requisições de rede.
 
 ## Instalação
 
-Clone o repositório e execute o script de instalação para compilar o frontend (`.millennium/Dist/index.js`) e copiar o plugin para `~/.local/share/millennium/plugins/proton-launch-manager`:
+Baixe o `.zip` da release e extraia a pasta `proton-launch-manager` em `~/.local/share/millennium/plugins/`:
 
 ```sh
-git clone https://github.com/PedroMachado1/proton-launch-manager.git && cd proton-launch-manager && chmod +x scripts/install-fedora.sh && ./scripts/install-fedora.sh
+unzip proton-launch-manager-v1.1.0.zip -d ~/.local/share/millennium/plugins/
 ```
 
-| Requisito / Passo | Comando / Detalhes |
-|---|---|
-| **Steam & Millennium** | Cliente Steam Desktop (RPM/pacote nativo recomendado para `gamescope` e `gamemode`) + **Millennium v3.4+** |
-| **Node.js >= 20 & npm** *(Fedora)* | `sudo dnf install -y nodejs npm` |
-| **Wrappers opcionais** *(Fedora)* | `sudo dnf install -y gamescope gamemode mangohud` |
-| **Build e instalação manual** | `npm install && npm run check && npm test && npm run build` e copie `plugin.json`, `backend/` e `.millennium/Dist/` para `~/.local/share/millennium/plugins/proton-launch-manager/` |
+Reinicie a Steam por completo, abra **Millennium -> Plugins** e ative **Proton & Gamescope Launch Manager**.
 
-## Configuração e perfis
+> Wrappers opcionais do sistema como `gamescope`, `gamemode` e `mangohud` continuam precisando estar instalados no seu sistema Linux caso sejam ativados.
 
-Os perfis são gravados em `~/.config/millennium/plugins/launch-manager/profiles.json` no formato JSON versionado (`version: 1`):
-
-```json
-{
-  "version": 1,
-  "global": {
-    "gamemode": true,
-    "gamescopeEnabled": false
-  },
-  "apps": {
-    "123456": {
-      "mode": "custom",
-      "options": {
-        "protonUpscalerUpgrade": true,
-        "protonHudLevel": "3"
-      },
-      "extraArgs": "-dx12"
-    }
-  }
-}
-```
-
-Cada `AppID` é resolvido em um de três modos: **`global`** (combina `options` globais com `extraArgs` do jogo), **`custom`** (usa `options` e `extraArgs` próprios do jogo) ou **`disabled`** (aplica apenas `extraArgs` sem flags gerenciadas).
-
-## Uso e fluxo na Steam
-
-1. Reinicie completamente o cliente desktop da Steam (`steam -shutdown` ou feche pela bandeja).
-2. Abra **Millennium -> Plugins** na Steam e ative **Proton & Gamescope Launch Manager**.
-3. Acesse qualquer jogo na Biblioteca e clique no botão **Launch** ao lado dos ícones à direita da barra de ações.
-4. Marque as opções desejadas (ex: `PROTON_UPSCALER_UPGRADE=1`, `PROTON_HUD=3`, `gamemoderun`, `gamescope`) e clique em **Salvar e Aplicar na Steam**.
-5. Confira a string gerada em **Propriedades do Jogo -> Geral -> Opções de Inicialização** ou inspecione o arquivo salvo em disco:
-
-```sh
-cat ~/.config/millennium/plugins/launch-manager/profiles.json
-```
-
-## Guias e arquitetura
-
-| Você quer… | Caminho / Módulo |
-|---|---|
-| Inspecionar o entrypoint do plugin Millennium | [`frontend/index.tsx`](frontend/index.tsx) |
-| Ver a montagem e escaping das Launch Options | [`frontend/domain/commandBuilder.ts`](frontend/domain/commandBuilder.ts) |
-| Entender o parser reverso shell-aware e presets | [`frontend/domain/commandParser.ts`](frontend/domain/commandParser.ts) |
-| Consultar o catálogo completo e textos de ajuda `?` | [`frontend/domain/catalog.ts`](frontend/domain/catalog.ts) |
-| Conferir resolução Global / Custom / Disabled | [`frontend/domain/profiles.ts`](frontend/domain/profiles.ts) · [`frontend/domain/types.ts`](frontend/domain/types.ts) |
-| Ver injeção na barra da Steam e host de modal | [`frontend/steam/actionBarInjector.ts`](frontend/steam/actionBarInjector.ts) · [`frontend/steam/appRoute.ts`](frontend/steam/appRoute.ts) · [`frontend/steam/modalHost.ts`](frontend/steam/modalHost.ts) |
-| Analisar cliente RPC Lua e integração SteamApps | [`frontend/services/profileStorage.ts`](frontend/services/profileStorage.ts) · [`frontend/services/steamApps.ts`](frontend/services/steamApps.ts) |
-| Explorar componentes de UI e estilos escopados | [`frontend/components/LaunchManagerModal.tsx`](frontend/components/LaunchManagerModal.tsx) · [`frontend/components/PluginSettingsPanel.tsx`](frontend/components/PluginSettingsPanel.tsx) · [`frontend/components/OptionControls.tsx`](frontend/components/OptionControls.tsx) · [`frontend/components/HelpButton.tsx`](frontend/components/HelpButton.tsx) · [`frontend/components/styles.ts`](frontend/components/styles.ts) |
-| Inspecionar a persistência atômica em LuaJIT | [`backend/main.lua`](backend/main.lua) |
-| Ver o script de build e instalação no Fedora | [`scripts/install-fedora.sh`](scripts/install-fedora.sh) |
-
-## Desenvolvimento e testes
-
-Execute a verificação de tipos TypeScript, os testes unitários e o build de produção localmente:
+## Compilação
 
 ```sh
 npm install
-npm run check
-npm test
-npm run build
+npm run check      # Checagem de tipos TypeScript
+npm test           # Testes unitários
+npm run build      # Gera .millennium/Dist/index.js
 ```
 
-## Star History
+No Fedora/Linux, você também pode executar `./scripts/install-fedora.sh` para compilar o bundle e copiar `plugin.json`, `backend/` e `.millennium/Dist/` para `~/.local/share/millennium/plugins/proton-launch-manager`.
 
-<a href="https://www.star-history.com/?repos=PedroMachado1%2Fproton-launch-manager&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=PedroMachado1/proton-launch-manager&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=PedroMachado1/proton-launch-manager&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=PedroMachado1/proton-launch-manager&type=date&legend=top-left" />
- </picture>
-</a>
+## Aviso sobre IA
+
+A maior parte do código deste plugin foi escrita com auxílio de IA generativa e revisada/testada no cliente desktop da Steam pelo mantenedor.
+
+## Licença
+
+MIT, veja [LICENSE](LICENSE).

@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { OPTION_HELP, type HelpKey } from '../domain/catalog';
+import { getOptionHelp, type HelpKey } from '../domain/catalog';
+import { getUiStrings } from '../domain/i18n';
+import type { UiLanguage } from '../domain/types';
 
 interface HelpButtonProps {
   helpKey: HelpKey;
   activeKey: HelpKey | null;
   onToggle: (key: HelpKey | null) => void;
+  lang?: UiLanguage;
 }
 
-export function HelpButton({ helpKey, activeKey, onToggle }: HelpButtonProps) {
-  const entry = OPTION_HELP[helpKey];
+export function HelpButton({ helpKey, activeKey, onToggle, lang = 'en' }: HelpButtonProps) {
+  const entry = getOptionHelp(lang)[helpKey];
+  const helpStrings = getUiStrings(lang).help;
   const isOpen = activeKey === helpKey;
 
   return (
@@ -16,9 +20,9 @@ export function HelpButton({ helpKey, activeKey, onToggle }: HelpButtonProps) {
       <button
         type="button"
         className="plm-help-btn"
-        aria-label={`Ajuda sobre ${entry.title}`}
+        aria-label={`${helpStrings.buttonAriaPrefix} ${entry.title}`}
         aria-expanded={isOpen}
-        title="Clique para ver o que esta opção faz e qual flag injeta"
+        title={helpStrings.buttonTitle}
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -35,12 +39,14 @@ interface HelpCardProps {
   helpKey: HelpKey;
   activeKey: HelpKey | null;
   onClose: () => void;
+  lang?: UiLanguage;
 }
 
-export function HelpCard({ helpKey, activeKey, onClose }: HelpCardProps) {
+export function HelpCard({ helpKey, activeKey, onClose, lang = 'en' }: HelpCardProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const isOpen = activeKey === helpKey;
-  const entry = OPTION_HELP[helpKey];
+  const entry = getOptionHelp(lang)[helpKey];
+  const helpStrings = getUiStrings(lang).help;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -71,33 +77,38 @@ export function HelpCard({ helpKey, activeKey, onClose }: HelpCardProps) {
   if (!isOpen) return null;
 
   return (
-    <div ref={cardRef} className="plm-help-popover" role="dialog" aria-label={`Ajuda: ${entry.title}`}>
+    <div
+      ref={cardRef}
+      className="plm-help-popover"
+      role="dialog"
+      aria-label={`${helpStrings.dialogAriaPrefix} ${entry.title}`}
+    >
       <div className="plm-help-popover-head">
         <span>{entry.title}</span>
         <button
           type="button"
           className="plm-help-close"
-          aria-label="Fechar ajuda"
+          aria-label={helpStrings.closeAria}
           onClick={onClose}
         >
           ✕
         </button>
       </div>
       <div>
-        <strong>O que faz: </strong>
+        <strong>{helpStrings.whatItDoesLabel} </strong>
         {entry.whatItDoes}
       </div>
       <div>
-        <strong>Variável / Flag injetada:</strong>
+        <strong>{helpStrings.flagLabel}</strong>
         <div className="plm-help-code">{entry.flag}</div>
       </div>
       <div>
-        <strong>Quando usar: </strong>
+        <strong>{helpStrings.whenToUseLabel} </strong>
         {entry.whenToUse}
       </div>
       {entry.warning && (
         <div className="plm-help-warn">
-          <strong>Alerta: </strong>
+          <strong>{helpStrings.warningLabel} </strong>
           {entry.warning}
         </div>
       )}

@@ -1,3 +1,7 @@
+export type UiLanguage = 'en' | 'pt-BR';
+
+export const DEFAULT_LANGUAGE: UiLanguage = 'en';
+
 export type AppProfileMode = 'global' | 'custom' | 'disabled';
 
 export type ProtonHudLevel = '' | '1' | '2' | '3' | '4' | '5';
@@ -66,6 +70,7 @@ export interface AppProfile {
 
 export interface ProfilesStore {
   version: 1;
+  language?: UiLanguage;
   global: LaunchOptionsConfig;
   apps: Record<string, AppProfile>;
 }
@@ -131,6 +136,7 @@ export function createDefaultLaunchOptions(): LaunchOptionsConfig {
 export function createDefaultProfilesStore(): ProfilesStore {
   return {
     version: 1,
+    language: DEFAULT_LANGUAGE,
     global: createDefaultLaunchOptions(),
     apps: {},
   };

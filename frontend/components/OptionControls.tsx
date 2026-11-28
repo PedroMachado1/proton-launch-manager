@@ -1,12 +1,14 @@
 import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react';
 import {
   DXVK_FPS_PRESETS,
+  getResolutionPresets,
   REFRESH_RATE_PRESETS,
-  RESOLUTION_PRESETS,
   type HelpKey,
   type SelectOption,
 } from '../domain/catalog';
 import { detectResolutionPreset } from '../domain/commandParser';
+import { getUiStrings } from '../domain/i18n';
+import type { UiLanguage } from '../domain/types';
 import { HelpButton, HelpCard } from './HelpButton';
 
 interface NativeButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -61,6 +63,7 @@ interface BaseControlProps {
   onToggleHelp: (key: HelpKey | null) => void;
   disabled?: boolean;
   extraContent?: ReactNode;
+  lang?: UiLanguage;
 }
 
 function ControlHeader({
@@ -70,15 +73,16 @@ function ControlHeader({
   helpKey,
   activeHelpKey,
   onToggleHelp,
+  lang = 'en',
 }: Pick<
   BaseControlProps,
-  'title' | 'flagHint' | 'description' | 'helpKey' | 'activeHelpKey' | 'onToggleHelp'
+  'title' | 'flagHint' | 'description' | 'helpKey' | 'activeHelpKey' | 'onToggleHelp' | 'lang'
 >) {
   return (
     <div className="plm-option-info">
       <span className="plm-label-row">
         <span className="plm-label-title">{title}</span>
-        <HelpButton helpKey={helpKey} activeKey={activeHelpKey} onToggle={onToggleHelp} />
+        <HelpButton helpKey={helpKey} activeKey={activeHelpKey} onToggle={onToggleHelp} lang={lang} />
       </span>
       {flagHint && <span className="plm-flag-meta">{flagHint}</span>}
       {description && <span className="plm-section-subtitle">{description}</span>}
@@ -104,6 +108,7 @@ export function OptionToggleRow({
   checked,
   onChange,
   extraContent,
+  lang = 'en',
 }: OptionToggleRowProps) {
   const handleToggle = () => {
     if (!disabled) {
@@ -133,6 +138,7 @@ export function OptionToggleRow({
           helpKey={helpKey}
           activeHelpKey={activeHelpKey}
           onToggleHelp={onToggleHelp}
+          lang={lang}
         />
 
         <div
@@ -150,7 +156,12 @@ export function OptionToggleRow({
       </div>
 
       {extraContent}
-      <HelpCard helpKey={helpKey} activeKey={activeHelpKey} onClose={() => onToggleHelp(null)} />
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
     </div>
   );
 }
@@ -175,6 +186,7 @@ export function OptionDropdownRow<T extends string>({
   options,
   onChange,
   extraContent,
+  lang = 'en',
 }: OptionDropdownRowProps<T>) {
   const selectEl = (
     <select
@@ -206,6 +218,7 @@ export function OptionDropdownRow<T extends string>({
             helpKey={helpKey}
             activeHelpKey={activeHelpKey}
             onToggleHelp={onToggleHelp}
+            lang={lang}
           />
           <div className="plm-control-inline">{selectEl}</div>
         </div>
@@ -218,12 +231,18 @@ export function OptionDropdownRow<T extends string>({
             helpKey={helpKey}
             activeHelpKey={activeHelpKey}
             onToggleHelp={onToggleHelp}
+            lang={lang}
           />
           {selectEl}
         </>
       )}
       {extraContent}
-      <HelpCard helpKey={helpKey} activeKey={activeHelpKey} onClose={() => onToggleHelp(null)} />
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
     </div>
   );
 }
@@ -250,6 +269,7 @@ export function OptionTextRow({
   mustBeNumeric = false,
   onChange,
   extraContent,
+  lang = 'en',
 }: OptionTextRowProps) {
   const inputEl = (
     <input
@@ -277,6 +297,7 @@ export function OptionTextRow({
             helpKey={helpKey}
             activeHelpKey={activeHelpKey}
             onToggleHelp={onToggleHelp}
+            lang={lang}
           />
           <div className="plm-control-inline">{inputEl}</div>
         </div>
@@ -289,12 +310,18 @@ export function OptionTextRow({
             helpKey={helpKey}
             activeHelpKey={activeHelpKey}
             onToggleHelp={onToggleHelp}
+            lang={lang}
           />
           {inputEl}
         </>
       )}
       {extraContent}
-      <HelpCard helpKey={helpKey} activeKey={activeHelpKey} onClose={() => onToggleHelp(null)} />
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
     </div>
   );
 }
@@ -314,8 +341,10 @@ export function OptionFpsSliderRow({
   disabled = false,
   value,
   onChange,
+  lang = 'en',
 }: OptionFpsSliderRowProps) {
   const numericVal = /^\d+$/.test(value.trim()) ? Math.min(240, Math.max(0, Number(value))) : 0;
+  const ctrl = getUiStrings(lang).controls;
 
   return (
     <div
@@ -331,9 +360,10 @@ export function OptionFpsSliderRow({
           helpKey={helpKey}
           activeHelpKey={activeHelpKey}
           onToggleHelp={onToggleHelp}
+          lang={lang}
         />
         <span className="plm-range-value">
-          {value.trim() ? `${value.trim()} FPS` : 'Sem limite'}
+          {value.trim() ? `${value.trim()} ${ctrl.fpsSuffix}` : ctrl.noLimit}
         </span>
       </div>
 
@@ -356,7 +386,7 @@ export function OptionFpsSliderRow({
           min={0}
           max={1000}
           className="plm-native-input plm-res-num"
-          placeholder="FPS"
+          placeholder={ctrl.fpsPlaceholder}
           disabled={disabled}
           value={value}
           onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
@@ -371,7 +401,7 @@ export function OptionFpsSliderRow({
           disabled={disabled}
           onClick={() => onChange('')}
         >
-          Sem limite
+          {ctrl.noLimit}
         </button>
         {DXVK_FPS_PRESETS.map((preset) => (
           <button
@@ -382,11 +412,16 @@ export function OptionFpsSliderRow({
             disabled={disabled}
             onClick={() => onChange(preset)}
           >
-            {preset} FPS
+            {preset} {ctrl.fpsSuffix}
           </button>
         ))}
       </div>
-      <HelpCard helpKey={helpKey} activeKey={activeHelpKey} onClose={() => onToggleHelp(null)} />
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
     </div>
   );
 }
@@ -407,11 +442,14 @@ export function OptionResolutionRow({
   width,
   height,
   onChange,
+  lang = 'en',
 }: OptionResolutionRowProps) {
   const presetId = detectResolutionPreset(width, height);
+  const presets = getResolutionPresets(lang);
+  const ctrl = getUiStrings(lang).controls;
 
   const handlePresetChange = (id: string) => {
-    const found = RESOLUTION_PRESETS.find((p) => p.id === id);
+    const found = presets.find((p) => p.id === id);
     if (!found) return;
     if (found.id === 'custom') {
       if (!width && !height) {
@@ -434,6 +472,7 @@ export function OptionResolutionRow({
         helpKey={helpKey}
         activeHelpKey={activeHelpKey}
         onToggleHelp={onToggleHelp}
+        lang={lang}
       />
       <div className="plm-res-row">
         <select
@@ -443,7 +482,7 @@ export function OptionResolutionRow({
           disabled={disabled}
           onChange={(e) => handlePresetChange(e.target.value)}
         >
-          {RESOLUTION_PRESETS.map((p) => (
+          {presets.map((p) => (
             <option key={p.id || 'none'} value={p.id}>
               {p.label}
             </option>
@@ -454,8 +493,8 @@ export function OptionResolutionRow({
           className="plm-native-input plm-res-num"
           value={width}
           disabled={disabled}
-          placeholder="Largura"
-          aria-label={`${title} - Largura`}
+          placeholder={ctrl.widthPlaceholder}
+          aria-label={`${title} - ${ctrl.widthPlaceholder}`}
           onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''), height)}
         />
         <span className="plm-res-sep">×</span>
@@ -464,12 +503,17 @@ export function OptionResolutionRow({
           className="plm-native-input plm-res-num"
           value={height}
           disabled={disabled}
-          placeholder="Altura"
-          aria-label={`${title} - Altura`}
+          placeholder={ctrl.heightPlaceholder}
+          aria-label={`${title} - ${ctrl.heightPlaceholder}`}
           onChange={(e) => onChange(width, e.target.value.replace(/[^\d]/g, ''))}
         />
       </div>
-      <HelpCard helpKey={helpKey} activeKey={activeHelpKey} onClose={() => onToggleHelp(null)} />
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
     </div>
   );
 }
@@ -488,7 +532,10 @@ export function OptionRefreshRateRow({
   disabled = false,
   value,
   onChange,
+  lang = 'en',
 }: OptionRefreshRateRowProps) {
+  const ctrl = getUiStrings(lang).controls;
+
   return (
     <div
       className="plm-option-row"
@@ -501,6 +548,7 @@ export function OptionRefreshRateRow({
         helpKey={helpKey}
         activeHelpKey={activeHelpKey}
         onToggleHelp={onToggleHelp}
+        lang={lang}
       />
       <div className="plm-inline-row" style={{ justifyContent: 'space-between' }}>
         <div className="plm-chip-row">
@@ -511,7 +559,7 @@ export function OptionRefreshRateRow({
             disabled={disabled}
             onClick={() => onChange('')}
           >
-            Auto
+            {ctrl.auto}
           </button>
           {REFRESH_RATE_PRESETS.map((hz) => (
             <button
@@ -532,12 +580,17 @@ export function OptionRefreshRateRow({
           style={{ width: '86px', flexShrink: 0 }}
           value={value}
           disabled={disabled}
-          placeholder="Hz"
-          aria-label={`${title} - Hz`}
+          placeholder={ctrl.hzPlaceholder}
+          aria-label={`${title} - ${ctrl.hzPlaceholder}`}
           onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
         />
       </div>
-      <HelpCard helpKey={helpKey} activeKey={activeHelpKey} onClose={() => onToggleHelp(null)} />
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
     </div>
   );
 }

@@ -148,7 +148,7 @@ export interface OpenLaunchModalOptions {
 export function openLaunchModal(modal: ReactElement, opts: OpenLaunchModalOptions): void {
   const parent = resolveVisibleDesktopWindow(opts.parentWindow);
   if (!parent) {
-    console.warn('[ProtonLaunchManager] Nenhuma janela Steam visível encontrada para abrir o modal.');
+    console.warn('[ProtonLaunchManager] No visible Steam window found to open modal.');
     return;
   }
 

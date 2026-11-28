@@ -1,8 +1,14 @@
 import { callable } from '@steambrew/client';
-import { normalizeProfilesStore } from '../domain/profiles';
-import { createDefaultProfilesStore, type ProfilesStore } from '../domain/types';
+import { normalizeLanguage, normalizeProfilesStore } from '../domain/profiles';
+import {
+  createDefaultProfilesStore,
+  DEFAULT_LANGUAGE,
+  type ProfilesStore,
+  type UiLanguage,
+} from '../domain/types';
 
 const LOCAL_STORAGE_KEY = 'plm.profiles.v1';
+const LANGUAGE_STORAGE_KEY = 'plm.language.v1';
 const DEFAULT_PATH_HINT = '~/.config/millennium/plugins/launch-manager/profiles.json';
 
 interface LuaLoadResult {
@@ -29,7 +35,45 @@ const loadProfilesRpc = callable<[], string>('load_profiles');
 const saveProfilesRpc = callable<[{ payload: string }], string>('save_profiles');
 const getStoragePathRpc = callable<[], string>('get_storage_path');
 
-let cachedStore: ProfilesStore = createDefaultProfilesStore();
+function getSafeLocalStorage(): Storage | null {
+  try {
+    const win = typeof window !== 'undefined' ? window : undefined;
+    return win?.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredLanguage(): UiLanguage {
+  const ls = getSafeLocalStorage();
+  if (!ls) return DEFAULT_LANGUAGE;
+  try {
+    return normalizeLanguage(ls.getItem(LANGUAGE_STORAGE_KEY));
+  } catch {
+    return DEFAULT_LANGUAGE;
+  }
+}
+
+function writeStoredLanguage(lang: UiLanguage): void {
+  const ls = getSafeLocalStorage();
+  if (!ls) return;
+  try {
+    ls.setItem(LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function hasExplicitLanguageField(rawObj: unknown): rawObj is { language: UiLanguage } {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return false;
+  const lang = (rawObj as Record<string, unknown>).language;
+  return lang === 'en' || lang === 'pt-BR';
+}
+
+let cachedStore: ProfilesStore = {
+  ...createDefaultProfilesStore(),
+  language: readStoredLanguage(),
+};
 let cachedPath: string = DEFAULT_PATH_HINT;
 let usingFallback = false;
 let loadedOnce = false;
@@ -54,21 +98,30 @@ function parseRpcPayload<T>(raw: unknown): T | null {
 }
 
 function readLocalFallback(): ProfilesStore | null {
+  const ls = getSafeLocalStorage();
+  if (!ls) return null;
   try {
-    const raw = window.localStorage?.getItem(LOCAL_STORAGE_KEY);
+    const raw = ls.getItem(LOCAL_STORAGE_KEY);
     if (!raw) return null;
-    return normalizeProfilesStore(JSON.parse(raw));
+    const parsedJson: unknown = JSON.parse(raw);
+    const normalized = normalizeProfilesStore(parsedJson);
+    if (!hasExplicitLanguageField(parsedJson)) {
+      normalized.language = readStoredLanguage();
+    }
+    return normalized;
   } catch (err) {
-    console.warn('[ProtonLaunchManager] Falha ao ler backup localStorage:', err);
+    console.warn('[ProtonLaunchManager] Failed to read localStorage backup:', err);
     return null;
   }
 }
 
 function writeLocalFallback(store: ProfilesStore): void {
+  const ls = getSafeLocalStorage();
+  if (!ls) return;
   try {
-    window.localStorage?.setItem(LOCAL_STORAGE_KEY, JSON.stringify(store, null, 2));
+    ls.setItem(LOCAL_STORAGE_KEY, JSON.stringify(store, null, 2));
   } catch (err) {
-    console.warn('[ProtonLaunchManager] Falha ao gravar backup localStorage:', err);
+    console.warn('[ProtonLaunchManager] Failed to write localStorage backup:', err);
   }
 }
 
@@ -77,13 +130,17 @@ function notifyListeners(): void {
     try {
       listener(cachedStore);
     } catch (err) {
-      console.warn('[ProtonLaunchManager] Erro em listener de profiles:', err);
+      console.warn('[ProtonLaunchManager] Error in profiles listener:', err);
     }
   }
 }
 
 export function getCachedStore(): ProfilesStore {
   return cachedStore;
+}
+
+export function getCurrentLanguage(): UiLanguage {
+  return normalizeLanguage(cachedStore.language ?? readStoredLanguage());
 }
 
 export function getProfilesFilePath(): string {
@@ -101,6 +158,15 @@ export function subscribeProfilesStore(listener: (store: ProfilesStore) => void)
   };
 }
 
+export async function setUiLanguage(lang: UiLanguage): Promise<void> {
+  const normalizedLang = normalizeLanguage(lang);
+  writeStoredLanguage(normalizedLang);
+  await saveProfilesStore({
+    ...cachedStore,
+    language: normalizedLang,
+  });
+}
+
 export async function loadProfilesStore(forceReload = false): Promise<ProfilesStore> {
   if (loadedOnce && !forceReload) {
     return cachedStore;
@@ -116,10 +182,20 @@ export async function loadProfilesStore(forceReload = false): Promise<ProfilesSt
     if (parsed?.ok) {
       usingFallback = false;
       if (parsed.exists && typeof parsed.raw === 'string' && parsed.raw.trim().length > 0) {
-        cachedStore = normalizeProfilesStore(JSON.parse(parsed.raw));
+        const rawJson: unknown = JSON.parse(parsed.raw);
+        const normalized = normalizeProfilesStore(rawJson);
+        if (hasExplicitLanguageField(rawJson)) {
+          writeStoredLanguage(rawJson.language);
+        } else {
+          normalized.language = readStoredLanguage();
+        }
+        cachedStore = normalized;
       } else {
         const localBackup = readLocalFallback();
-        cachedStore = localBackup ?? createDefaultProfilesStore();
+        cachedStore = localBackup ?? {
+          ...createDefaultProfilesStore(),
+          language: readStoredLanguage(),
+        };
       }
       loadedOnce = true;
       notifyListeners();
@@ -127,14 +203,17 @@ export async function loadProfilesStore(forceReload = false): Promise<ProfilesSt
     }
 
     if (parsed?.error) {
-      console.warn('[ProtonLaunchManager] Backend Lua retornou erro ao carregar perfis:', parsed.error);
+      console.warn('[ProtonLaunchManager] Lua backend returned an error loading profiles:', parsed.error);
     }
   } catch (err) {
-    console.warn('[ProtonLaunchManager] Backend Lua indisponível ao carregar perfis, usando fallback localStorage:', err);
+    console.warn('[ProtonLaunchManager] Lua backend unavailable when loading profiles, using localStorage fallback:', err);
   }
 
   usingFallback = true;
-  cachedStore = readLocalFallback() ?? createDefaultProfilesStore();
+  cachedStore = readLocalFallback() ?? {
+    ...createDefaultProfilesStore(),
+    language: readStoredLanguage(),
+  };
   loadedOnce = true;
   notifyListeners();
   return cachedStore;
@@ -142,6 +221,7 @@ export async function loadProfilesStore(forceReload = false): Promise<ProfilesSt
 
 export async function saveProfilesStore(nextStore: ProfilesStore): Promise<{ savedToDisk: boolean; path: string; warning?: string }> {
   const normalized = normalizeProfilesStore(nextStore);
+  writeStoredLanguage(normalized.language ?? DEFAULT_LANGUAGE);
   cachedStore = normalized;
   loadedOnce = true;
   writeLocalFallback(normalized);
@@ -161,22 +241,22 @@ export async function saveProfilesStore(nextStore: ProfilesStore): Promise<{ sav
       return { savedToDisk: true, path: cachedPath };
     }
 
-    const reason = parsed?.error || 'Resposta inválida do backend Lua.';
-    console.warn('[ProtonLaunchManager] Falha ao persistir profiles.json no backend Lua:', reason);
+    const reason = parsed?.error || 'Invalid response from Lua backend.';
+    console.warn('[ProtonLaunchManager] Failed to persist profiles.json on Lua backend:', reason);
     usingFallback = true;
     return {
       savedToDisk: false,
       path: cachedPath,
-      warning: `Salvo apenas em cache local do navegador (${reason})`,
+      warning: `Saved only to browser local cache (${reason})`,
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    console.warn('[ProtonLaunchManager] Erro RPC ao salvar profiles.json:', err);
+    console.warn('[ProtonLaunchManager] RPC error saving profiles.json:', err);
     usingFallback = true;
     return {
       savedToDisk: false,
       path: cachedPath,
-      warning: `Salvo apenas em cache local (backend Lua indisponível: ${reason})`,
+      warning: `Saved only to local cache (Lua backend unavailable: ${reason})`,
     };
   }
 }
@@ -189,7 +269,7 @@ export async function refreshProfilesFilePath(): Promise<string> {
       cachedPath = parsed.path;
     }
   } catch {
-    // Mantem path padrao/cacheado se o backend ainda nao estiver pronto.
+    // Keep default/cached path if the backend is not ready yet.
   }
   return cachedPath;
 }

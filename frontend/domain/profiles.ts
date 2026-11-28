@@ -2,6 +2,7 @@ import { buildLaunchCommand, hasAnyActiveOption } from './commandBuilder';
 import {
   createDefaultLaunchOptions,
   createDefaultProfilesStore,
+  DEFAULT_LANGUAGE,
   type AppProfile,
   type AppProfileMode,
   type GamescopeDisplayMode,
@@ -10,6 +11,7 @@ import {
   type OptiScalerMode,
   type ProfilesStore,
   type ProtonHudLevel,
+  type UiLanguage,
 } from './types';
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -47,6 +49,10 @@ function normalizeFilter(value: unknown): GamescopeUpscaleFilter {
 
 function normalizeMode(value: unknown): AppProfileMode {
   return value === 'global' || value === 'custom' || value === 'disabled' ? value : 'global';
+}
+
+export function normalizeLanguage(value: unknown): UiLanguage {
+  return value === 'pt-BR' ? 'pt-BR' : DEFAULT_LANGUAGE;
 }
 
 export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
@@ -126,10 +132,11 @@ export function normalizeProfilesStore(raw: unknown): ProfilesStore {
   const obj = asRecord(raw);
   if (!obj) return defaults;
 
+  const language = normalizeLanguage(obj.language);
   const global = normalizeLaunchOptions(obj.global);
   const apps: Record<string, AppProfile> = {};
 
-  // Lua cjson pode serializar tabela vazia `{}` como `[]`.
+  // Lua cjson can serialize an empty table `{}` as `[]`.
   const rawApps = asRecord(obj.apps);
   if (rawApps) {
     for (const [appId, profile] of Object.entries(rawApps)) {
@@ -140,6 +147,7 @@ export function normalizeProfilesStore(raw: unknown): ProfilesStore {
 
   return {
     version: 1,
+    language,
     global,
     apps,
   };

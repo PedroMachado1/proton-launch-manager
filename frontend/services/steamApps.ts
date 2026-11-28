@@ -67,7 +67,7 @@ export async function getSteamLaunchOptions(appId: number): Promise<string> {
       try {
         handle?.unregister?.();
       } catch {
-        // Ignora erro ao desregistrar listener ja descartado pela Steam.
+        // Ignore error unregistering listener already discarded by Steam.
       }
       resolve(value);
     };
@@ -89,7 +89,7 @@ export async function getSteamLaunchOptions(appId: number): Promise<string> {
 export async function setSteamLaunchOptions(appId: number, command: string): Promise<void> {
   const appsApi = (window as any).SteamClient?.Apps;
   if (!appsApi) {
-    throw new Error('API interna SteamClient.Apps indisponível no contexto atual.');
+    throw new Error('Internal SteamClient.Apps API is unavailable in the current context.');
   }
 
   const shortcut = isShortcutApp(appId);
@@ -103,7 +103,7 @@ export async function setSteamLaunchOptions(appId: number, command: string): Pro
     return;
   }
 
-  throw new Error('Método SteamClient.Apps.SetAppLaunchOptions não encontrado nesta versão da Steam.');
+  throw new Error('SteamClient.Apps.SetAppLaunchOptions method was not found in this Steam version.');
 }
 
 export async function copyToClipboard(text: string, targetWindow?: Window): Promise<boolean> {
@@ -114,7 +114,7 @@ export async function copyToClipboard(text: string, targetWindow?: Window): Prom
       return true;
     }
   } catch (err) {
-    console.warn('[ProtonLaunchManager] Falha em navigator.clipboard.writeText, tentando fallback DOM:', err);
+    console.warn('[ProtonLaunchManager] navigator.clipboard.writeText failed, trying DOM fallback:', err);
   }
 
   try {
@@ -132,7 +132,7 @@ export async function copyToClipboard(text: string, targetWindow?: Window): Prom
     textarea.remove();
     return ok;
   } catch (err) {
-    console.warn('[ProtonLaunchManager] Falha no fallback de cópia para área de transferência:', err);
+    console.warn('[ProtonLaunchManager] Clipboard DOM copy fallback failed:', err);
     return false;
   }
 }
