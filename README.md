@@ -25,7 +25,7 @@ The plugin runs a React frontend inside Steam's desktop UI paired with a small L
 Download the release `.zip` archive and extract the `proton-launch-manager` folder into `~/.local/share/millennium/plugins/`:
 
 ```sh
-unzip proton-launch-manager-v1.1.0.zip -d ~/.local/share/millennium/plugins/
+unzip proton-launch-manager-v1.2.0.zip -d ~/.local/share/millennium/plugins/
 ```
 
 Restart Steam completely, open **Millennium -> Plugins**, and enable **Proton & Gamescope Launch Manager**.
