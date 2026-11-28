@@ -4,6 +4,8 @@ import {
   buildLaunchCommand,
   countActiveOptionsBySection,
   hasAnyActiveOption,
+  hasDllOverridePreset,
+  toggleDllOverridePreset,
 } from '../frontend/domain/commandBuilder';
 import { createDefaultLaunchOptions } from '../frontend/domain/types';
 
@@ -82,17 +84,19 @@ test('gera opções da Seção C (Performance e Wrappers) respeitando ordem', ()
   const opts = createDefaultLaunchOptions();
   opts.gamemode = true;
   opts.mangohud = true;
+  opts.obsVkCapture = true;
   opts.dxvkFrameRate = '175';
+  opts.vkd3dFrameRate = '120';
   opts.unlimitedShaderCache = true;
 
   const cmd = buildLaunchCommand(opts, {
-    customPrefixArgs: 'OBS_VKCAPTURE=1',
+    customPrefixArgs: 'MANGOHUD_CONFIG=fps_limit=60',
     extraArgs: '-dx12 +fps_max 0',
   });
 
   assert.equal(
     cmd,
-    'DXVK_FRAME_RATE=175 __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 MESA_SHADER_CACHE_MAX_SIZE=12G OBS_VKCAPTURE=1 gamemoderun mangohud %command% -dx12 +fps_max 0',
+    'DXVK_FRAME_RATE=175 VKD3D_FRAME_RATE=120 OBS_VKCAPTURE=1 __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 MESA_SHADER_CACHE_MAX_SIZE=12G MANGOHUD_CONFIG=fps_limit=60 gamemoderun mangohud %command% -dx12 +fps_max 0',
   );
 });
 
@@ -136,4 +140,77 @@ test('casos de borda: vazio, apenas extraArgs, prioridade disableWayland e sanit
   const counts = countActiveOptionsBySection(opts);
   assert.equal(counts.salkim, 2);
   assert.equal(counts.performance, 0);
+});
+
+test('gera novas opções da Seção B (NVIDIA, RDNA 3, XeSS, HDR, WOW64, WINEDLLOVERRIDES, Fallbacks)', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonFsr4Upgrade = true;
+  opts.protonFsr4Rdna3Upgrade = true;
+  opts.protonXessUpgrade = true;
+  opts.protonEnableNvapi = true;
+  opts.protonDlssUpgrade = true;
+  opts.protonEnableNgxUpdater = true;
+  opts.protonDlssIndicator = true;
+  opts.protonHideNvidiaGpu = true;
+  opts.dxvkHdr = true;
+  opts.enableHdrWsi = true;
+  opts.protonUseWow64 = true;
+  opts.protonLocalShaderCache = true;
+  opts.wineDllOverrides = 'dinput8=n,b;version=n,b';
+  opts.protonUseWined3d = true;
+  opts.protonNoD3d11 = true;
+
+  const cmd = buildLaunchCommand(opts);
+  assert.equal(
+    cmd,
+    'PROTON_FSR4_RDNA3_UPGRADE=1 PROTON_XESS_UPGRADE=1 PROTON_ENABLE_NVAPI=1 PROTON_DLSS_UPGRADE=1 PROTON_ENABLE_NGX_UPDATER=1 PROTON_DLSS_INDICATOR=1 PROTON_HIDE_NVIDIA_GPU=1 DXVK_HDR=1 ENABLE_HDR_WSI=1 PROTON_USE_WOW64=1 PROTON_LOCAL_SHADER_CACHE=1 WINEDLLOVERRIDES="dinput8=n,b;version=n,b" PROTON_USE_WINED3D=1 PROTON_NO_D3D11=1 %command%',
+  );
+
+  const counts = countActiveOptionsBySection(opts);
+  assert.equal(counts.proton, 14);
+});
+
+test('helpers hasDllOverridePreset e toggleDllOverridePreset manipulam presets sem destruir overrides customizados', () => {
+  let value = toggleDllOverridePreset('', 'dinput8=n,b');
+  assert.equal(value, 'dinput8=n,b');
+  assert.equal(hasDllOverridePreset(value, 'dinput8=n,b'), true);
+
+  value = toggleDllOverridePreset('custom=n;' + value, 'version=n,b');
+  assert.equal(value, 'custom=n;dinput8=n,b;version=n,b');
+  assert.equal(hasDllOverridePreset(value, 'DINPUT8=N,B'), true);
+
+  value = toggleDllOverridePreset(value, 'dinput8=n,b');
+  assert.equal(value, 'custom=n;version=n,b');
+  assert.equal(hasDllOverridePreset(value, 'dinput8=n,b'), false);
+});
+
+test('gera novas flags do Gamescope incluindo sharpness 0..20, -o, Wayland, MangoApp e --rt', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.gamescopeEnabled = true;
+  opts.gamescopeUnfocusedRefreshRate = '30';
+  opts.gamescopeForceWindowsFullscreen = true;
+  opts.gamescopeHdrEnabled = true;
+  opts.gamescopeHdrItmEnable = true;
+  opts.gamescopeFilter = 'fsr';
+  opts.gamescopeSharpness = '0';
+  opts.gamescopeExposeWayland = true;
+  opts.gamescopeMangoApp = true;
+  opts.gamescopeRt = true;
+
+  assert.equal(
+    buildLaunchCommand(opts),
+    'gamescope -o 30 --force-windows-fullscreen --hdr-enabled --hdr-itm-enable -F fsr --sharpness 0 --expose-wayland --mangoapp --rt -- %command%',
+  );
+
+  opts.gamescopeSharpness = '20';
+  assert.equal(
+    buildLaunchCommand(opts),
+    'gamescope -o 30 --force-windows-fullscreen --hdr-enabled --hdr-itm-enable -F fsr --sharpness 20 --expose-wayland --mangoapp --rt -- %command%',
+  );
+
+  opts.gamescopeSharpness = '25';
+  assert.equal(
+    buildLaunchCommand(opts),
+    'gamescope -o 30 --force-windows-fullscreen --hdr-enabled --hdr-itm-enable -F fsr --expose-wayland --mangoapp --rt -- %command%',
+  );
 });

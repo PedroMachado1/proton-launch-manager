@@ -27,6 +27,41 @@ function parsePositiveIntString(value: string): string | null {
   return String(num);
 }
 
+function parseBoundedIntString(value: string, min: number, max: number): string | null {
+  const trimmed = sanitizeSingleLine(value);
+  if (!/^\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < min || num > max) return null;
+  return String(num);
+}
+
+export function hasDllOverridePreset(current: string, preset: string): boolean {
+  const target = sanitizeSingleLine(preset).toLowerCase();
+  if (!target) return false;
+  return sanitizeSingleLine(current)
+    .split(';')
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(target);
+}
+
+export function toggleDllOverridePreset(current: string, preset: string): string {
+  const cleanPreset = sanitizeSingleLine(preset);
+  if (!cleanPreset) return sanitizeSingleLine(current);
+  const target = cleanPreset.toLowerCase();
+  const parts = sanitizeSingleLine(current)
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const exists = parts.some((part) => part.toLowerCase() === target);
+  const nextParts = exists
+    ? parts.filter((part) => part.toLowerCase() !== target)
+    : [...parts, cleanPreset];
+
+  return nextParts.join(';');
+}
+
 export function buildProtonHudValue(options: LaunchOptionsConfig): string | null {
   if (!options.protonHudLevel) return null;
   const parts: string[] = [options.protonHudLevel];
@@ -75,10 +110,32 @@ export function buildEnvTokens(options: LaunchOptionsConfig): string[] {
   }
 
   // Seção B: Proton Oficial / GE-Proton & Compatibilidade Geral
-  if (options.protonFsr4Upgrade) tokens.push('PROTON_FSR4_UPGRADE=1');
+  if (options.protonFsr4Rdna3Upgrade) {
+    tokens.push('PROTON_FSR4_RDNA3_UPGRADE=1');
+  } else if (options.protonFsr4Upgrade) {
+    tokens.push('PROTON_FSR4_UPGRADE=1');
+  }
   if (options.protonMlfgUpgrade) tokens.push('PROTON_MLFG_UPGRADE=1');
+  if (options.protonXessUpgrade) tokens.push('PROTON_XESS_UPGRADE=1');
+  if (options.protonEnableNvapi) tokens.push('PROTON_ENABLE_NVAPI=1');
+  if (options.protonDlssUpgrade) tokens.push('PROTON_DLSS_UPGRADE=1');
+  if (options.protonEnableNgxUpdater) tokens.push('PROTON_ENABLE_NGX_UPDATER=1');
+  if (options.protonDlssIndicator) tokens.push('PROTON_DLSS_INDICATOR=1');
+  if (options.protonHideNvidiaGpu) tokens.push('PROTON_HIDE_NVIDIA_GPU=1');
   if (options.enableHdr) tokens.push('PROTON_ENABLE_HDR=1');
+  if (options.dxvkHdr) tokens.push('DXVK_HDR=1');
+  if (options.enableHdrWsi) tokens.push('ENABLE_HDR_WSI=1');
   if (options.useNtsync) tokens.push('PROTON_USE_NTSYNC=1');
+  if (options.protonUseWow64) tokens.push('PROTON_USE_WOW64=1');
+  if (options.protonLocalShaderCache) tokens.push('PROTON_LOCAL_SHADER_CACHE=1');
+
+  const dllOverrides = formatEnvValue(options.wineDllOverrides);
+  if (dllOverrides) {
+    tokens.push(`WINEDLLOVERRIDES=${dllOverrides}`);
+  }
+
+  if (options.protonUseWined3d) tokens.push('PROTON_USE_WINED3D=1');
+  if (options.protonNoD3d11) tokens.push('PROTON_NO_D3D11=1');
   if (options.noEsync) tokens.push('PROTON_NO_ESYNC=1');
   if (options.noFsync) tokens.push('PROTON_NO_FSYNC=1');
   if (options.protonLog) tokens.push('PROTON_LOG=1');
@@ -87,6 +144,15 @@ export function buildEnvTokens(options: LaunchOptionsConfig): string[] {
   const fpsLimit = parsePositiveIntString(options.dxvkFrameRate);
   if (fpsLimit) {
     tokens.push(`DXVK_FRAME_RATE=${fpsLimit}`);
+  }
+
+  const vkd3dFps = parsePositiveIntString(options.vkd3dFrameRate);
+  if (vkd3dFps) {
+    tokens.push(`VKD3D_FRAME_RATE=${vkd3dFps}`);
+  }
+
+  if (options.obsVkCapture) {
+    tokens.push('OBS_VKCAPTURE=1');
   }
 
   if (options.unlimitedShaderCache) {
@@ -118,23 +184,37 @@ export function buildGamescopeTokens(
   const hz = parsePositiveIntString(options.gamescopeRefreshRate);
   if (hz) tokens.push('-r', hz);
 
+  const unfocusedHz = parsePositiveIntString(options.gamescopeUnfocusedRefreshRate);
+  if (unfocusedHz) tokens.push('-o', unfocusedHz);
+
   if (options.gamescopeDisplayMode === 'fullscreen') {
     tokens.push('-f');
   } else if (options.gamescopeDisplayMode === 'borderless') {
     tokens.push('-b');
   }
 
+  if (options.gamescopeForceWindowsFullscreen) tokens.push('--force-windows-fullscreen');
   if (options.gamescopeAdaptiveSync) tokens.push('--adaptive-sync');
   if (options.gamescopeImmediateFlips) tokens.push('--immediate-flips');
   if (options.gamescopeHdrEnabled) tokens.push('--hdr-enabled');
+  if (options.gamescopeHdrItmEnable) tokens.push('--hdr-itm-enable');
 
   if (options.gamescopeFilter) {
     tokens.push('-F', options.gamescopeFilter);
   }
 
+  const sharpness = parseBoundedIntString(options.gamescopeSharpness, 0, 20);
+  if (sharpness !== null) {
+    tokens.push('--sharpness', sharpness);
+  }
+
   if (options.gamescopeForceGrabCursor) {
     tokens.push('--force-grab-cursor');
   }
+
+  if (options.gamescopeExposeWayland) tokens.push('--expose-wayland');
+  if (options.gamescopeMangoApp) tokens.push('--mangoapp');
+  if (options.gamescopeRt) tokens.push('--rt');
 
   const extraGs = sanitizeSingleLine(customGamescopeArgs ?? '');
   if (extraGs) {
@@ -191,11 +271,25 @@ export function countActiveOptionsBySection(
   if (options.disablePipewire) salkim++;
 
   let proton = 0;
-  if (options.protonFsr4Upgrade) proton++;
+  if (options.protonFsr4Rdna3Upgrade) proton++;
+  else if (options.protonFsr4Upgrade) proton++;
   if (options.protonMlfgUpgrade) proton++;
-  if (options.enableWayland) proton++;
+  if (options.protonXessUpgrade) proton++;
+  if (options.protonEnableNvapi) proton++;
+  if (options.protonDlssUpgrade) proton++;
+  if (options.protonEnableNgxUpdater) proton++;
+  if (options.protonDlssIndicator) proton++;
+  if (options.protonHideNvidiaGpu) proton++;
+  if (options.enableWayland && !options.disableWayland) proton++;
   if (options.enableHdr) proton++;
+  if (options.dxvkHdr) proton++;
+  if (options.enableHdrWsi) proton++;
   if (options.useNtsync) proton++;
+  if (options.protonUseWow64) proton++;
+  if (options.protonLocalShaderCache) proton++;
+  if (sanitizeSingleLine(options.wineDllOverrides)) proton++;
+  if (options.protonUseWined3d) proton++;
+  if (options.protonNoD3d11) proton++;
   if (options.noEsync) proton++;
   if (options.noFsync) proton++;
   if (options.protonLog) proton++;
@@ -203,7 +297,9 @@ export function countActiveOptionsBySection(
   let performance = 0;
   if (options.gamemode) performance++;
   if (options.mangohud) performance++;
+  if (options.obsVkCapture) performance++;
   if (parsePositiveIntString(options.dxvkFrameRate)) performance++;
+  if (parsePositiveIntString(options.vkd3dFrameRate)) performance++;
   if (options.unlimitedShaderCache) performance++;
 
   let gamescope = 0;

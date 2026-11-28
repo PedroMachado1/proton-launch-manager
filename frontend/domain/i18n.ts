@@ -19,6 +19,8 @@ export interface UiStrings {
     heightPlaceholder: string;
     auto: string;
     hzPlaceholder: string;
+    sharpnessPlaceholder: string;
+    sharpnessRangeHint: string;
   };
   modal: {
     globalTitle: string;
@@ -47,6 +49,7 @@ export interface UiStrings {
       customizeGameBtn: string;
       disabledMode: string;
       hudConflict: string;
+      mangoGamescopeConflict: string;
       importedFromSteam: string;
       manualArgsPreserved: (args: string) => string;
       initError: (msg: string) => string;
@@ -76,10 +79,16 @@ export interface UiStrings {
       upscalingDrivers: string;
       hudLatency: string;
       waylandAudio: string;
+      upscalersGpu: string;
+      waylandHdrSync: string;
+      modsOverrides: string;
       featuresCompat: string;
       diagnostics: string;
+      wrappersCapture: string;
+      frameLimiters: string;
       resolutionDisplay: string;
       syncHdrCursor: string;
+      gamescopeIntegration: string;
     };
     gamescopeEmptyHint: string;
     options: {
@@ -95,27 +104,50 @@ export interface UiStrings {
       disableWayland: string;
       disablePipewire: string;
       protonFsr4Upgrade: string;
+      protonFsr4Rdna3Upgrade: string;
       protonMlfgUpgrade: string;
+      protonXessUpgrade: string;
+      protonEnableNvapi: string;
+      protonDlssUpgrade: string;
+      protonEnableNgxUpdater: string;
+      protonDlssIndicator: string;
+      protonHideNvidiaGpu: string;
       enableWayland: string;
       enableHdr: string;
+      dxvkHdr: string;
+      enableHdrWsi: string;
       useNtsync: string;
+      protonUseWow64: string;
+      protonLocalShaderCache: string;
+      wineDllOverrides: { title: string; flagHint: string; placeholder: string };
+      protonUseWined3d: string;
+      protonNoD3d11: string;
       noEsync: string;
       noFsync: string;
       protonLog: string;
       gamemode: string;
       mangohud: string;
+      obsVkCapture: string;
       dxvkFrameRate: { title: string; flagHint: string };
+      vkd3dFrameRate: { title: string; flagHint: string };
       unlimitedShaderCache: string;
       gamescopeEnabled: string;
       gamescopeInternalResolution: { title: string; flagHint: string };
       gamescopeOutputResolution: { title: string; flagHint: string };
       gamescopeRefreshRate: { title: string; flagHint: string };
+      gamescopeUnfocusedRefreshRate: { title: string; flagHint: string };
       gamescopeDisplayMode: string;
+      gamescopeForceWindowsFullscreen: string;
       gamescopeFilter: string;
+      gamescopeSharpness: { title: string; flagHint: string };
       gamescopeAdaptiveSync: string;
       gamescopeImmediateFlips: string;
       gamescopeHdrEnabled: string;
+      gamescopeHdrItmEnable: string;
       gamescopeForceGrabCursor: string;
+      gamescopeExposeWayland: string;
+      gamescopeMangoApp: string;
+      gamescopeRt: string;
       extraArgs: { title: string; flagHint: string; placeholder: string };
       customPrefixArgs: { title: string; flagHint: string; placeholder: string };
     };
@@ -186,6 +218,8 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       heightPlaceholder: 'Height',
       auto: 'Auto',
       hzPlaceholder: 'Hz',
+      sharpnessPlaceholder: '0–20',
+      sharpnessRangeHint: '0 = sharpest · 20 = softest',
     },
     modal: {
       globalTitle: 'Global Profile (Default)',
@@ -213,7 +247,9 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         globalInheritSuffix: '(read-only).',
         customizeGameBtn: 'Customize this game',
         disabledMode: 'Disabled mode — saves only game Extra Arguments.',
-        hudConflict: 'PROTON_HUD and MangoHud are both active (duplicate overlays).',
+        hudConflict: 'PROTON_HUD is active alongside MangoHud / --mangoapp (duplicate overlays).',
+        mangoGamescopeConflict:
+          'Both MangoHud wrapper and Gamescope --mangoapp are active — disable the MangoHud wrapper when using --mangoapp.',
         importedFromSteam: 'Existing Steam Launch Options were imported automatically, preserving extra arguments.',
         manualArgsPreserved: (args) =>
           `Manual arguments preserved (${args}). Will inherit the Global Profile when saved.`,
@@ -246,13 +282,19 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         upscalingDrivers: 'Upscaling & Drivers',
         hudLatency: 'HUD & Latency',
         waylandAudio: 'Wayland & Audio',
+        upscalersGpu: 'Upscalers & GPU Features',
+        waylandHdrSync: 'Wayland, HDR & Sync',
+        modsOverrides: 'Mods & DLL Overrides',
         featuresCompat: 'Features & Compatibility',
         diagnostics: 'Diagnostics & Troubleshooting',
+        wrappersCapture: 'Wrappers, Capture & Cache',
+        frameLimiters: 'Frame Rate Limiters',
         resolutionDisplay: 'Resolution & Display',
         syncHdrCursor: 'Sync, HDR & Cursor',
+        gamescopeIntegration: 'Integration & Priority',
       },
       gamescopeEmptyHint:
-        'Enable Gamescope above to configure internal and output resolution, refresh rate in Hz, VRR/FreeSync, low latency, HDR, FSR/NIS filters, and cursor grab.',
+        'Enable Gamescope above to configure internal and output resolution, Hz & unfocused FPS limits, VRR/FreeSync, low latency, HDR & Auto-HDR, FSR/NIS filters & sharpness, cursor grab, Wayland socket, and MangoApp.',
       options: {
         protonUpscalerUpgrade: 'Automatic Upscaler Upgrade (FSR 4 / DLSS / XeSS)',
         protonUpscalerInfo: 'On-Screen Upscaler Diagnostics',
@@ -276,18 +318,41 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         disableWayland: 'Disable Native Wayland (XWayland)',
         disablePipewire: 'Disable Native PipeWire Audio',
         protonFsr4Upgrade: 'FSR 4 Upgrade (GE-Proton)',
+        protonFsr4Rdna3Upgrade: 'FSR 4 Upgrade for RDNA 3 (GE-Proton)',
         protonMlfgUpgrade: 'MLFG Frame Generation Upgrade (GE-Proton)',
+        protonXessUpgrade: 'Intel XeSS Upgrade (GE-Proton)',
+        protonEnableNvapi: 'Enable NVIDIA NVAPI (DLSS / Reflex)',
+        protonDlssUpgrade: 'Automatic DLSS Upgrade (GE-Proton)',
+        protonEnableNgxUpdater: 'Enable NVIDIA NGX Updater',
+        protonDlssIndicator: 'On-Screen DLSS Diagnostic Indicator',
+        protonHideNvidiaGpu: 'Hide NVIDIA GPU (Troubleshooting)',
         enableWayland: 'Enable Native Wayland (GE / Experimental)',
         enableHdr: 'Enable HDR on Wayland',
+        dxvkHdr: 'Force DXVK HDR Swapchain',
+        enableHdrWsi: 'Enable Vulkan HDR WSI Layer',
         useNtsync: 'NTSync Synchronization',
+        protonUseWow64: 'Wine WOW64 Mode (32-bit)',
+        protonLocalShaderCache: 'Per-Game Local Shader Cache',
+        wineDllOverrides: {
+          title: 'Wine DLL Overrides (Mods / ReShade)',
+          flagHint: 'WINEDLLOVERRIDES="<dll>=n,b;..."',
+          placeholder: 'e.g. dinput8=n,b;version=n,b',
+        },
+        protonUseWined3d: 'Fallback to WineD3D (OpenGL)',
+        protonNoD3d11: 'Disable Direct3D 11 (Fallback DX9)',
         noEsync: 'Disable Esync',
         noFsync: 'Disable Fsync',
         protonLog: 'Generate Diagnostic Log',
         gamemode: 'GameMode',
         mangohud: 'MangoHud',
+        obsVkCapture: 'OBS Vulkan Game Capture',
         dxvkFrameRate: {
-          title: 'Limit FPS via DXVK',
+          title: 'Limit FPS via DXVK (DX8–DX11)',
           flagHint: 'DXVK_FRAME_RATE=<number>',
+        },
+        vkd3dFrameRate: {
+          title: 'Limit FPS via VKD3D-Proton (DX12)',
+          flagHint: 'VKD3D_FRAME_RATE=<number>',
         },
         unlimitedShaderCache: 'Expanded Shader Cache (12 GB)',
         gamescopeEnabled: 'Enable Gamescope',
@@ -303,12 +368,25 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
           title: 'Refresh Rate / Hz Limit',
           flagHint: '-r <value>',
         },
+        gamescopeUnfocusedRefreshRate: {
+          title: 'Unfocused FPS Limit (Alt+Tab)',
+          flagHint: '-o <fps>',
+        },
         gamescopeDisplayMode: 'Display Mode',
+        gamescopeForceWindowsFullscreen: 'Force Game Windows Fullscreen',
         gamescopeFilter: 'Built-in Upscaling',
+        gamescopeSharpness: {
+          title: 'FSR / NIS Sharpness',
+          flagHint: '--sharpness <0..20>',
+        },
         gamescopeAdaptiveSync: 'Adaptive Sync / FreeSync / VRR',
         gamescopeImmediateFlips: 'Immediate Flips (Low Latency)',
         gamescopeHdrEnabled: 'HDR in Gamescope',
+        gamescopeHdrItmEnable: 'Inverse Tone Mapping (Auto-HDR)',
         gamescopeForceGrabCursor: 'Force Cursor Grab',
+        gamescopeExposeWayland: 'Expose Wayland Socket',
+        gamescopeMangoApp: 'Integrated MangoApp Overlay',
+        gamescopeRt: 'Real-Time CPU Priority',
         extraArgs: {
           title: 'Game Extra Arguments (after %command%)',
           flagHint: '%command% <args>',
@@ -317,7 +395,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         customPrefixArgs: {
           title: 'Custom Prefix Arguments (before %command%)',
           flagHint: '<custom prefix>',
-          placeholder: 'e.g. MANGOHUD_CONFIG=fps_limit=60 OBS_VKCAPTURE=1',
+          placeholder: 'e.g. MANGOHUD_CONFIG=fps_limit=60 RADV_PERFTEST=gpl',
         },
       },
       footer: {
@@ -385,6 +463,8 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       heightPlaceholder: 'Altura',
       auto: 'Auto',
       hzPlaceholder: 'Hz',
+      sharpnessPlaceholder: '0–20',
+      sharpnessRangeHint: '0 = mais nítido · 20 = mais suave',
     },
     modal: {
       globalTitle: 'Perfil Global (Padrão)',
@@ -412,7 +492,9 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         globalInheritSuffix: '(somente leitura).',
         customizeGameBtn: 'Personalizar este jogo',
         disabledMode: 'Modo desativado — salva apenas Argumentos Extras do jogo.',
-        hudConflict: 'PROTON_HUD e MangoHud estão ambos ativos (overlays duplicados).',
+        hudConflict: 'PROTON_HUD está ativo junto com MangoHud / --mangoapp (overlays duplicados).',
+        mangoGamescopeConflict:
+          'MangoHud e Gamescope --mangoapp estão ambos ativos — desative o wrapper MangoHud ao usar --mangoapp.',
         importedFromSteam: 'Opções existentes da Steam importadas automaticamente, preservando argumentos extras.',
         manualArgsPreserved: (args) =>
           `Argumentos manuais preservados (${args}). Herdará o Perfil Global ao salvar.`,
@@ -445,13 +527,19 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         upscalingDrivers: 'Upscaling & Drivers',
         hudLatency: 'HUD & Latência',
         waylandAudio: 'Wayland & Áudio',
+        upscalersGpu: 'Upscalers & Recursos de GPU',
+        waylandHdrSync: 'Wayland, HDR & Sincronização',
+        modsOverrides: 'Mods & Overrides de DLL',
         featuresCompat: 'Recursos & Compatibilidade',
         diagnostics: 'Diagnóstico & Troubleshooting',
+        wrappersCapture: 'Wrappers, Captura & Cache',
+        frameLimiters: 'Limitadores de FPS',
         resolutionDisplay: 'Resolução & Tela',
         syncHdrCursor: 'Sync, HDR & Cursor',
+        gamescopeIntegration: 'Integração & Prioridade',
       },
       gamescopeEmptyHint:
-        'Ative o Gamescope acima para configurar resolução interna e de saída, taxa de atualização em Hz, VRR/FreeSync, baixa latência, HDR, filtros FSR/NIS e captura de cursor.',
+        'Ative o Gamescope acima para configurar resolução interna e de saída, limites de Hz e sem foco, VRR/FreeSync, baixa latência, HDR e Auto-HDR, filtros FSR/NIS e nitidez, captura de cursor, socket Wayland e MangoApp.',
       options: {
         protonUpscalerUpgrade: 'Upgrade Automático de Upscalers (FSR 4 / DLSS / XeSS)',
         protonUpscalerInfo: 'Diagnóstico do Upscaler na Tela',
@@ -475,18 +563,41 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         disableWayland: 'Desativar Wayland Nativo (XWayland)',
         disablePipewire: 'Desativar Áudio PipeWire Nativo',
         protonFsr4Upgrade: 'Upgrade FSR 4 (GE-Proton)',
+        protonFsr4Rdna3Upgrade: 'Upgrade FSR 4 para RDNA 3 (GE-Proton)',
         protonMlfgUpgrade: 'Upgrade Frame Generation MLFG (GE-Proton)',
+        protonXessUpgrade: 'Upgrade Intel XeSS (GE-Proton)',
+        protonEnableNvapi: 'Ativar NVIDIA NVAPI (DLSS / Reflex)',
+        protonDlssUpgrade: 'Upgrade Automático de DLSS (GE-Proton)',
+        protonEnableNgxUpdater: 'Ativar Atualizador NGX da NVIDIA',
+        protonDlssIndicator: 'Indicador de Diagnóstico DLSS na Tela',
+        protonHideNvidiaGpu: 'Ocultar GPU NVIDIA (Troubleshooting)',
         enableWayland: 'Ativar Wayland Nativo (GE / Experimental)',
         enableHdr: 'Habilitar HDR no Wayland',
+        dxvkHdr: 'Forçar Swapchain HDR no DXVK',
+        enableHdrWsi: 'Camada Vulkan HDR WSI',
         useNtsync: 'Sincronização NTSync',
+        protonUseWow64: 'Modo Wine WOW64 (32-bit)',
+        protonLocalShaderCache: 'Cache de Shaders Local por Jogo',
+        wineDllOverrides: {
+          title: 'Overrides de DLL do Wine (Mods / ReShade)',
+          flagHint: 'WINEDLLOVERRIDES="<dll>=n,b;..."',
+          placeholder: 'Ex: dinput8=n,b;version=n,b',
+        },
+        protonUseWined3d: 'Fallback para WineD3D (OpenGL)',
+        protonNoD3d11: 'Desativar Direct3D 11 (Fallback DX9)',
         noEsync: 'Desativar Esync',
         noFsync: 'Desativar Fsync',
         protonLog: 'Gerar Log de Diagnóstico',
         gamemode: 'GameMode',
         mangohud: 'MangoHud',
+        obsVkCapture: 'Captura OBS Vulkan (obs-vkcapture)',
         dxvkFrameRate: {
-          title: 'Limitar FPS via DXVK',
+          title: 'Limitar FPS via DXVK (DX8–DX11)',
           flagHint: 'DXVK_FRAME_RATE=<número>',
+        },
+        vkd3dFrameRate: {
+          title: 'Limitar FPS via VKD3D-Proton (DX12)',
+          flagHint: 'VKD3D_FRAME_RATE=<número>',
         },
         unlimitedShaderCache: 'Cache de Shaders Expandido (12 GB)',
         gamescopeEnabled: 'Ativar Gamescope',
@@ -502,12 +613,25 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
           title: 'Taxa de Atualização / Limite de Hz',
           flagHint: '-r <valor>',
         },
+        gamescopeUnfocusedRefreshRate: {
+          title: 'Limite de FPS sem Foco (Alt+Tab)',
+          flagHint: '-o <fps>',
+        },
         gamescopeDisplayMode: 'Modo de Exibição',
+        gamescopeForceWindowsFullscreen: 'Forçar Janelas do Jogo em Tela Cheia',
         gamescopeFilter: 'Upscaling Integrado',
+        gamescopeSharpness: {
+          title: 'Nitidez do Filtro FSR / NIS',
+          flagHint: '--sharpness <0..20>',
+        },
         gamescopeAdaptiveSync: 'Adaptive Sync / FreeSync / VRR',
         gamescopeImmediateFlips: 'Immediate Flips (Baixa Latência)',
         gamescopeHdrEnabled: 'HDR no Gamescope',
+        gamescopeHdrItmEnable: 'Inverse Tone Mapping (Auto-HDR)',
         gamescopeForceGrabCursor: 'Forçar Captura de Mouse',
+        gamescopeExposeWayland: 'Expor Socket Wayland',
+        gamescopeMangoApp: 'Overlay MangoApp Integrado',
+        gamescopeRt: 'Prioridade Real-Time na CPU',
         extraArgs: {
           title: 'Argumentos Extras do Jogo (após %command%)',
           flagHint: '%command% <args>',
@@ -516,7 +640,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         customPrefixArgs: {
           title: 'Argumentos de Prefixo Personalizados (antes do %command%)',
           flagHint: '<prefixo manual>',
-          placeholder: 'Ex: MANGOHUD_CONFIG=fps_limit=60 OBS_VKCAPTURE=1',
+          placeholder: 'Ex: MANGOHUD_CONFIG=fps_limit=60 RADV_PERFTEST=gpl',
         },
       },
       footer: {

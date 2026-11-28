@@ -30,10 +30,24 @@ export interface LaunchOptionsConfig {
 
   // Seção B: Proton Oficial / GE-Proton & Compatibilidade Geral
   protonFsr4Upgrade: boolean;
+  protonFsr4Rdna3Upgrade: boolean;
   protonMlfgUpgrade: boolean;
+  protonXessUpgrade: boolean;
+  protonEnableNvapi: boolean;
+  protonDlssUpgrade: boolean;
+  protonEnableNgxUpdater: boolean;
+  protonDlssIndicator: boolean;
+  protonHideNvidiaGpu: boolean;
   enableWayland: boolean;
   enableHdr: boolean;
+  dxvkHdr: boolean;
+  enableHdrWsi: boolean;
   useNtsync: boolean;
+  protonUseWow64: boolean;
+  protonLocalShaderCache: boolean;
+  wineDllOverrides: string;
+  protonUseWined3d: boolean;
+  protonNoD3d11: boolean;
   noEsync: boolean;
   noFsync: boolean;
   protonLog: boolean;
@@ -41,7 +55,9 @@ export interface LaunchOptionsConfig {
   // Seção C: Utilitários de Performance e Monitoramento (Wrappers)
   gamemode: boolean;
   mangohud: boolean;
+  obsVkCapture: boolean;
   dxvkFrameRate: string;
+  vkd3dFrameRate: string;
   unlimitedShaderCache: boolean;
 
   // Seção D: Gamescope (Micro-compositor Valve)
@@ -51,12 +67,19 @@ export interface LaunchOptionsConfig {
   gamescopeOutputWidth: string;
   gamescopeOutputHeight: string;
   gamescopeRefreshRate: string;
+  gamescopeUnfocusedRefreshRate: string;
   gamescopeDisplayMode: GamescopeDisplayMode;
+  gamescopeForceWindowsFullscreen: boolean;
   gamescopeAdaptiveSync: boolean;
   gamescopeImmediateFlips: boolean;
   gamescopeHdrEnabled: boolean;
+  gamescopeHdrItmEnable: boolean;
   gamescopeFilter: GamescopeUpscaleFilter;
+  gamescopeSharpness: string;
   gamescopeForceGrabCursor: boolean;
+  gamescopeExposeWayland: boolean;
+  gamescopeMangoApp: boolean;
+  gamescopeRt: boolean;
 }
 
 export interface AppProfile {
@@ -105,17 +128,33 @@ export function createDefaultLaunchOptions(): LaunchOptionsConfig {
     disablePipewire: false,
 
     protonFsr4Upgrade: false,
+    protonFsr4Rdna3Upgrade: false,
     protonMlfgUpgrade: false,
+    protonXessUpgrade: false,
+    protonEnableNvapi: false,
+    protonDlssUpgrade: false,
+    protonEnableNgxUpdater: false,
+    protonDlssIndicator: false,
+    protonHideNvidiaGpu: false,
     enableWayland: false,
     enableHdr: false,
+    dxvkHdr: false,
+    enableHdrWsi: false,
     useNtsync: false,
+    protonUseWow64: false,
+    protonLocalShaderCache: false,
+    wineDllOverrides: '',
+    protonUseWined3d: false,
+    protonNoD3d11: false,
     noEsync: false,
     noFsync: false,
     protonLog: false,
 
     gamemode: false,
     mangohud: false,
+    obsVkCapture: false,
     dxvkFrameRate: '',
+    vkd3dFrameRate: '',
     unlimitedShaderCache: false,
 
     gamescopeEnabled: false,
@@ -124,12 +163,19 @@ export function createDefaultLaunchOptions(): LaunchOptionsConfig {
     gamescopeOutputWidth: '',
     gamescopeOutputHeight: '',
     gamescopeRefreshRate: '',
+    gamescopeUnfocusedRefreshRate: '',
     gamescopeDisplayMode: '',
+    gamescopeForceWindowsFullscreen: false,
     gamescopeAdaptiveSync: false,
     gamescopeImmediateFlips: false,
     gamescopeHdrEnabled: false,
+    gamescopeHdrItmEnable: false,
     gamescopeFilter: '',
+    gamescopeSharpness: '',
     gamescopeForceGrabCursor: false,
+    gamescopeExposeWayland: false,
+    gamescopeMangoApp: false,
+    gamescopeRt: false,
   };
 }
 

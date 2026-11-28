@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  DLL_OVERRIDE_PRESETS,
+  GAMESCOPE_UNFOCUSED_FPS_PRESETS,
   getGamescopeDisplayOptions,
   getGamescopeFilterOptions,
   getOptiscalerOptions,
@@ -17,7 +19,9 @@ import {
 import {
   buildLaunchCommand,
   countActiveOptionsBySection,
+  hasDllOverridePreset,
   resetOptionsPreservingDefaults,
+  toggleDllOverridePreset,
 } from '../domain/commandBuilder';
 import { parseLaunchCommand } from '../domain/commandParser';
 import { getUiStrings } from '../domain/i18n';
@@ -55,6 +59,7 @@ import {
   OptionGroupTitle,
   OptionRefreshRateRow,
   OptionResolutionRow,
+  OptionSharpnessRow,
   OptionTextRow,
   OptionToggleRow,
 } from './OptionControls';
@@ -308,6 +313,11 @@ export function LaunchManagerModal({
       } else if (patch.enableWayland === true) {
         next.disableWayland = false;
       }
+      if (patch.protonFsr4Rdna3Upgrade === true) {
+        next.protonFsr4Upgrade = false;
+      } else if (patch.protonFsr4Upgrade === true) {
+        next.protonFsr4Rdna3Upgrade = false;
+      }
       return next;
     };
 
@@ -540,7 +550,14 @@ export function LaunchManagerModal({
     }
   };
 
-  const hudConflict = Boolean(activeOptions.protonHudLevel && activeOptions.mangohud);
+  const hudConflict = Boolean(
+    activeOptions.protonHudLevel &&
+      (activeOptions.mangohud ||
+        (activeOptions.gamescopeEnabled && activeOptions.gamescopeMangoApp)),
+  );
+  const mangoGamescopeConflict = Boolean(
+    activeOptions.gamescopeEnabled && activeOptions.mangohud && activeOptions.gamescopeMangoApp,
+  );
   const globalBoundCount = getGlobalBoundAppIds(store).length;
   const activeSectionMeta = sectionsMeta.find((s) => s.id === activeTab);
   const previewValue = manualPreviewEdit ? manualPreviewText : generatedPreview;
@@ -548,6 +565,7 @@ export function LaunchManagerModal({
   const hasBanners = Boolean(
     (!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
       hudConflict ||
+      mangoGamescopeConflict ||
       banner,
   );
 
@@ -729,6 +747,12 @@ export function LaunchManagerModal({
                 {hudConflict && (
                   <div className="plm-banner plm-banner--warn">
                     <span className="plm-banner-text">{m.banners.hudConflict}</span>
+                  </div>
+                )}
+
+                {mangoGamescopeConflict && (
+                  <div className="plm-banner plm-banner--warn">
+                    <span className="plm-banner-text">{m.banners.mangoGamescopeConflict}</span>
                   </div>
                 )}
 
@@ -921,7 +945,7 @@ export function LaunchManagerModal({
 
                   {activeTab === 'proton' && (
                     <>
-                      <OptionGroupTitle title={m.groups.featuresCompat} first />
+                      <OptionGroupTitle title={m.groups.upscalersGpu} first />
                       <OptionToggleRow
                         title={m.options.protonFsr4Upgrade}
                         flagHint="PROTON_FSR4_UPGRADE=1"
@@ -932,6 +956,20 @@ export function LaunchManagerModal({
                         lang={language}
                         checked={activeOptions.protonFsr4Upgrade}
                         onChange={(checked) => updateActiveOptions({ protonFsr4Upgrade: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonFsr4Rdna3Upgrade}
+                        flagHint="PROTON_FSR4_RDNA3_UPGRADE=1"
+                        helpKey="protonFsr4Rdna3Upgrade"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonFsr4Rdna3Upgrade}
+                        onChange={(checked) =>
+                          updateActiveOptions({ protonFsr4Rdna3Upgrade: checked })
+                        }
                       />
 
                       <OptionToggleRow
@@ -946,6 +984,81 @@ export function LaunchManagerModal({
                         onChange={(checked) => updateActiveOptions({ protonMlfgUpgrade: checked })}
                       />
 
+                      <OptionToggleRow
+                        title={m.options.protonXessUpgrade}
+                        flagHint="PROTON_XESS_UPGRADE=1"
+                        helpKey="protonXessUpgrade"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonXessUpgrade}
+                        onChange={(checked) => updateActiveOptions({ protonXessUpgrade: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonEnableNvapi}
+                        flagHint="PROTON_ENABLE_NVAPI=1"
+                        helpKey="protonEnableNvapi"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonEnableNvapi}
+                        onChange={(checked) => updateActiveOptions({ protonEnableNvapi: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonDlssUpgrade}
+                        flagHint="PROTON_DLSS_UPGRADE=1"
+                        helpKey="protonDlssUpgrade"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonDlssUpgrade}
+                        onChange={(checked) => updateActiveOptions({ protonDlssUpgrade: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonEnableNgxUpdater}
+                        flagHint="PROTON_ENABLE_NGX_UPDATER=1"
+                        helpKey="protonEnableNgxUpdater"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonEnableNgxUpdater}
+                        onChange={(checked) =>
+                          updateActiveOptions({ protonEnableNgxUpdater: checked })
+                        }
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonDlssIndicator}
+                        flagHint="PROTON_DLSS_INDICATOR=1"
+                        helpKey="protonDlssIndicator"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonDlssIndicator}
+                        onChange={(checked) => updateActiveOptions({ protonDlssIndicator: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonHideNvidiaGpu}
+                        flagHint="PROTON_HIDE_NVIDIA_GPU=1"
+                        helpKey="protonHideNvidiaGpu"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonHideNvidiaGpu}
+                        onChange={(checked) => updateActiveOptions({ protonHideNvidiaGpu: checked })}
+                      />
+
+                      <OptionGroupTitle title={m.groups.waylandHdrSync} />
                       <OptionToggleRow
                         title={m.options.enableWayland}
                         flagHint="PROTON_ENABLE_WAYLAND=1"
@@ -971,6 +1084,30 @@ export function LaunchManagerModal({
                       />
 
                       <OptionToggleRow
+                        title={m.options.dxvkHdr}
+                        flagHint="DXVK_HDR=1"
+                        helpKey="dxvkHdr"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.dxvkHdr}
+                        onChange={(checked) => updateActiveOptions({ dxvkHdr: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.enableHdrWsi}
+                        flagHint="ENABLE_HDR_WSI=1"
+                        helpKey="enableHdrWsi"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.enableHdrWsi}
+                        onChange={(checked) => updateActiveOptions({ enableHdrWsi: checked })}
+                      />
+
+                      <OptionToggleRow
                         title={m.options.useNtsync}
                         flagHint="PROTON_USE_NTSYNC=1"
                         helpKey="useNtsync"
@@ -982,7 +1119,98 @@ export function LaunchManagerModal({
                         onChange={(checked) => updateActiveOptions({ useNtsync: checked })}
                       />
 
+                      <OptionToggleRow
+                        title={m.options.protonUseWow64}
+                        flagHint="PROTON_USE_WOW64=1"
+                        helpKey="protonUseWow64"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonUseWow64}
+                        onChange={(checked) => updateActiveOptions({ protonUseWow64: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonLocalShaderCache}
+                        flagHint="PROTON_LOCAL_SHADER_CACHE=1"
+                        helpKey="protonLocalShaderCache"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonLocalShaderCache}
+                        onChange={(checked) =>
+                          updateActiveOptions({ protonLocalShaderCache: checked })
+                        }
+                      />
+
+                      <OptionGroupTitle title={m.groups.modsOverrides} />
+                      <OptionTextRow
+                        title={m.options.wineDllOverrides.title}
+                        flagHint={m.options.wineDllOverrides.flagHint}
+                        helpKey="wineDllOverrides"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        value={activeOptions.wineDllOverrides}
+                        placeholder={m.options.wineDllOverrides.placeholder}
+                        onChange={(val) => updateActiveOptions({ wineDllOverrides: val })}
+                        extraContent={
+                          <div className="plm-chip-row">
+                            {DLL_OVERRIDE_PRESETS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className="plm-chip-btn"
+                                data-active={
+                                  hasDllOverridePreset(activeOptions.wineDllOverrides, preset)
+                                    ? 'true'
+                                    : 'false'
+                                }
+                                disabled={controlsReadOnly}
+                                onClick={() =>
+                                  updateActiveOptions({
+                                    wineDllOverrides: toggleDllOverridePreset(
+                                      activeOptions.wineDllOverrides,
+                                      preset,
+                                    ),
+                                  })
+                                }
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        }
+                      />
+
                       <OptionGroupTitle title={m.groups.diagnostics} />
+                      <OptionToggleRow
+                        title={m.options.protonUseWined3d}
+                        flagHint="PROTON_USE_WINED3D=1"
+                        helpKey="protonUseWined3d"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonUseWined3d}
+                        onChange={(checked) => updateActiveOptions({ protonUseWined3d: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title={m.options.protonNoD3d11}
+                        flagHint="PROTON_NO_D3D11=1"
+                        helpKey="protonNoD3d11"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        checked={activeOptions.protonNoD3d11}
+                        onChange={(checked) => updateActiveOptions({ protonNoD3d11: checked })}
+                      />
+
                       <OptionToggleRow
                         title={m.options.noEsync}
                         flagHint="PROTON_NO_ESYNC=1"
@@ -1023,6 +1251,7 @@ export function LaunchManagerModal({
 
                   {activeTab === 'performance' && (
                     <>
+                      <OptionGroupTitle title={m.groups.wrappersCapture} first />
                       <OptionToggleRow
                         title={m.options.gamemode}
                         flagHint="gamemoderun"
@@ -1047,16 +1276,16 @@ export function LaunchManagerModal({
                         onChange={(checked) => updateActiveOptions({ mangohud: checked })}
                       />
 
-                      <OptionFpsSliderRow
-                        title={m.options.dxvkFrameRate.title}
-                        flagHint={m.options.dxvkFrameRate.flagHint}
-                        helpKey="dxvkFrameRate"
+                      <OptionToggleRow
+                        title={m.options.obsVkCapture}
+                        flagHint="OBS_VKCAPTURE=1"
+                        helpKey="obsVkCapture"
                         activeHelpKey={activeHelpKey}
                         onToggleHelp={setActiveHelpKey}
                         disabled={controlsReadOnly}
                         lang={language}
-                        value={activeOptions.dxvkFrameRate}
-                        onChange={(val) => updateActiveOptions({ dxvkFrameRate: val })}
+                        checked={activeOptions.obsVkCapture}
+                        onChange={(checked) => updateActiveOptions({ obsVkCapture: checked })}
                       />
 
                       <OptionToggleRow
@@ -1069,6 +1298,31 @@ export function LaunchManagerModal({
                         lang={language}
                         checked={activeOptions.unlimitedShaderCache}
                         onChange={(checked) => updateActiveOptions({ unlimitedShaderCache: checked })}
+                      />
+
+                      <OptionGroupTitle title={m.groups.frameLimiters} />
+                      <OptionFpsSliderRow
+                        title={m.options.dxvkFrameRate.title}
+                        flagHint={m.options.dxvkFrameRate.flagHint}
+                        helpKey="dxvkFrameRate"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        value={activeOptions.dxvkFrameRate}
+                        onChange={(val) => updateActiveOptions({ dxvkFrameRate: val })}
+                      />
+
+                      <OptionFpsSliderRow
+                        title={m.options.vkd3dFrameRate.title}
+                        flagHint={m.options.vkd3dFrameRate.flagHint}
+                        helpKey="vkd3dFrameRate"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        lang={language}
+                        value={activeOptions.vkd3dFrameRate}
+                        onChange={(val) => updateActiveOptions({ vkd3dFrameRate: val })}
                       />
                     </>
                   )}
@@ -1140,6 +1394,23 @@ export function LaunchManagerModal({
                             onChange={(val) => updateActiveOptions({ gamescopeRefreshRate: val })}
                           />
 
+                          <OptionRefreshRateRow
+                            title={m.options.gamescopeUnfocusedRefreshRate.title}
+                            flagHint={m.options.gamescopeUnfocusedRefreshRate.flagHint}
+                            helpKey="gamescopeUnfocusedRefreshRate"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            lang={language}
+                            value={activeOptions.gamescopeUnfocusedRefreshRate}
+                            presets={GAMESCOPE_UNFOCUSED_FPS_PRESETS}
+                            unitSuffix="FPS"
+                            placeholder={ui.controls.fpsPlaceholder}
+                            onChange={(val) =>
+                              updateActiveOptions({ gamescopeUnfocusedRefreshRate: val })
+                            }
+                          />
+
                           <OptionDropdownRow
                             title={m.options.gamescopeDisplayMode}
                             flagHint="-f | -b"
@@ -1154,6 +1425,20 @@ export function LaunchManagerModal({
                             onChange={(val) => updateActiveOptions({ gamescopeDisplayMode: val })}
                           />
 
+                          <OptionToggleRow
+                            title={m.options.gamescopeForceWindowsFullscreen}
+                            flagHint="--force-windows-fullscreen"
+                            helpKey="gamescopeForceWindowsFullscreen"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            lang={language}
+                            checked={activeOptions.gamescopeForceWindowsFullscreen}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeForceWindowsFullscreen: checked })
+                            }
+                          />
+
                           <OptionDropdownRow
                             title={m.options.gamescopeFilter}
                             flagHint="-F <linear|nearest|fsr|nis>"
@@ -1165,8 +1450,32 @@ export function LaunchManagerModal({
                             inline
                             value={activeOptions.gamescopeFilter}
                             options={gamescopeFilterOptions}
-                            onChange={(val) => updateActiveOptions({ gamescopeFilter: val })}
+                            onChange={(val) =>
+                              updateActiveOptions({
+                                gamescopeFilter: val,
+                                ...(val !== 'fsr' && val !== 'nis'
+                                  ? { gamescopeSharpness: '' }
+                                  : {}),
+                              })
+                            }
                           />
+
+                          {(activeOptions.gamescopeFilter === 'fsr' ||
+                            activeOptions.gamescopeFilter === 'nis' ||
+                            activeOptions.gamescopeSharpness !== '') && (
+                            <OptionSharpnessRow
+                              title={m.options.gamescopeSharpness.title}
+                              flagHint={m.options.gamescopeSharpness.flagHint}
+                              helpKey="gamescopeSharpness"
+                              activeHelpKey={activeHelpKey}
+                              onToggleHelp={setActiveHelpKey}
+                              disabled={controlsReadOnly}
+                              lang={language}
+                              sub
+                              value={activeOptions.gamescopeSharpness}
+                              onChange={(val) => updateActiveOptions({ gamescopeSharpness: val })}
+                            />
+                          )}
 
                           <OptionGroupTitle title={m.groups.syncHdrCursor} />
                           <OptionToggleRow
@@ -1207,9 +1516,30 @@ export function LaunchManagerModal({
                             lang={language}
                             checked={activeOptions.gamescopeHdrEnabled}
                             onChange={(checked) =>
-                              updateActiveOptions({ gamescopeHdrEnabled: checked })
+                              updateActiveOptions({
+                                gamescopeHdrEnabled: checked,
+                                ...(!checked ? { gamescopeHdrItmEnable: false } : {}),
+                              })
                             }
                           />
+
+                          {(activeOptions.gamescopeHdrEnabled ||
+                            activeOptions.gamescopeHdrItmEnable) && (
+                            <OptionToggleRow
+                              title={m.options.gamescopeHdrItmEnable}
+                              flagHint="--hdr-itm-enable"
+                              helpKey="gamescopeHdrItmEnable"
+                              activeHelpKey={activeHelpKey}
+                              onToggleHelp={setActiveHelpKey}
+                              disabled={controlsReadOnly}
+                              lang={language}
+                              sub
+                              checked={activeOptions.gamescopeHdrItmEnable}
+                              onChange={(checked) =>
+                                updateActiveOptions({ gamescopeHdrItmEnable: checked })
+                              }
+                            />
+                          )}
 
                           <OptionToggleRow
                             title={m.options.gamescopeForceGrabCursor}
@@ -1223,6 +1553,47 @@ export function LaunchManagerModal({
                             onChange={(checked) =>
                               updateActiveOptions({ gamescopeForceGrabCursor: checked })
                             }
+                          />
+
+                          <OptionGroupTitle title={m.groups.gamescopeIntegration} />
+                          <OptionToggleRow
+                            title={m.options.gamescopeExposeWayland}
+                            flagHint="--expose-wayland"
+                            helpKey="gamescopeExposeWayland"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            lang={language}
+                            checked={activeOptions.gamescopeExposeWayland}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeExposeWayland: checked })
+                            }
+                          />
+
+                          <OptionToggleRow
+                            title={m.options.gamescopeMangoApp}
+                            flagHint="--mangoapp"
+                            helpKey="gamescopeMangoApp"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            lang={language}
+                            checked={activeOptions.gamescopeMangoApp}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeMangoApp: checked })
+                            }
+                          />
+
+                          <OptionToggleRow
+                            title={m.options.gamescopeRt}
+                            flagHint="--rt"
+                            helpKey="gamescopeRt"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            lang={language}
+                            checked={activeOptions.gamescopeRt}
+                            onChange={(checked) => updateActiveOptions({ gamescopeRt: checked })}
                           />
                         </>
                       )}

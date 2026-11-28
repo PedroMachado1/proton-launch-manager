@@ -159,16 +159,28 @@ function parseGamescopeBlock(
       const arg = readValue();
       if (arg !== null && /^\d+$/.test(arg)) options.gamescopeRefreshRate = arg;
       else customGamescopeTokens.push(tok.raw);
+    } else if (flag === '-o' || flag === '--nested-unfocused-refresh') {
+      const arg = readValue();
+      if (arg !== null && /^\d+$/.test(arg) && Number(arg) > 0) {
+        options.gamescopeUnfocusedRefreshRate = arg;
+      } else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '-f' || flag === '--fullscreen') {
       options.gamescopeDisplayMode = 'fullscreen';
     } else if (flag === '-b' || flag === '--borderless') {
       options.gamescopeDisplayMode = 'borderless';
+    } else if (flag === '--force-windows-fullscreen') {
+      options.gamescopeForceWindowsFullscreen = true;
     } else if (flag === '--adaptive-sync') {
       options.gamescopeAdaptiveSync = true;
     } else if (flag === '--immediate-flips') {
       options.gamescopeImmediateFlips = true;
     } else if (flag === '--hdr-enabled') {
       options.gamescopeHdrEnabled = true;
+    } else if (flag === '--hdr-itm-enable') {
+      options.gamescopeHdrItmEnable = true;
     } else if (flag === '-F' || flag === '--filter') {
       const arg = readValue();
       if (arg !== null && VALID_FILTERS.has(arg as GamescopeUpscaleFilter)) {
@@ -177,8 +189,23 @@ function parseGamescopeBlock(
         customGamescopeTokens.push(tok.raw);
         if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
       }
+    } else if (flag === '--sharpness' || flag === '--fsr-sharpness') {
+      const arg = readValue();
+      const num = arg !== null && /^\d+$/.test(arg) ? Number(arg) : NaN;
+      if (Number.isSafeInteger(num) && num >= 0 && num <= 20) {
+        options.gamescopeSharpness = String(num);
+      } else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '--force-grab-cursor') {
       options.gamescopeForceGrabCursor = true;
+    } else if (flag === '--expose-wayland') {
+      options.gamescopeExposeWayland = true;
+    } else if (flag === '--mangoapp') {
+      options.gamescopeMangoApp = true;
+    } else if (flag === '--rt') {
+      options.gamescopeRt = true;
     } else {
       customGamescopeTokens.push(tok.raw);
     }
@@ -339,6 +366,16 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
         case 'PROTON_FSR4_UPGRADE':
           if (envVal === '1') {
             options.protonFsr4Upgrade = true;
+            options.protonFsr4Rdna3Upgrade = false;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_FSR4_RDNA3_UPGRADE':
+          if (envVal === '1') {
+            options.protonFsr4Rdna3Upgrade = true;
+            options.protonFsr4Upgrade = false;
             hasManagedFlags = true;
           } else {
             customPrefixTokens.push(tok.raw);
@@ -352,6 +389,54 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
             customPrefixTokens.push(tok.raw);
           }
           break;
+        case 'PROTON_XESS_UPGRADE':
+          if (envVal === '1') {
+            options.protonXessUpgrade = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_ENABLE_NVAPI':
+          if (envVal === '1') {
+            options.protonEnableNvapi = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_DLSS_UPGRADE':
+          if (envVal === '1') {
+            options.protonDlssUpgrade = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_ENABLE_NGX_UPDATER':
+          if (envVal === '1') {
+            options.protonEnableNgxUpdater = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_DLSS_INDICATOR':
+          if (envVal === '1') {
+            options.protonDlssIndicator = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_HIDE_NVIDIA_GPU':
+          if (envVal === '1') {
+            options.protonHideNvidiaGpu = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
         case 'PROTON_ENABLE_HDR':
           if (envVal === '1') {
             options.enableHdr = true;
@@ -360,9 +445,65 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
             customPrefixTokens.push(tok.raw);
           }
           break;
+        case 'DXVK_HDR':
+          if (envVal === '1') {
+            options.dxvkHdr = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'ENABLE_HDR_WSI':
+          if (envVal === '1') {
+            options.enableHdrWsi = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
         case 'PROTON_USE_NTSYNC':
           if (envVal === '1') {
             options.useNtsync = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_USE_WOW64':
+          if (envVal === '1') {
+            options.protonUseWow64 = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_LOCAL_SHADER_CACHE':
+          if (envVal === '1') {
+            options.protonLocalShaderCache = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'WINEDLLOVERRIDES':
+          if (envVal) {
+            options.wineDllOverrides = envVal;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_USE_WINED3D':
+          if (envVal === '1') {
+            options.protonUseWined3d = true;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'PROTON_NO_D3D11':
+          if (envVal === '1') {
+            options.protonNoD3d11 = true;
             hasManagedFlags = true;
           } else {
             customPrefixTokens.push(tok.raw);
@@ -395,6 +536,22 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
         case 'DXVK_FRAME_RATE':
           if (/^\d+$/.test(envVal) && Number(envVal) > 0) {
             options.dxvkFrameRate = envVal;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'VKD3D_FRAME_RATE':
+          if (/^\d+$/.test(envVal) && Number(envVal) > 0) {
+            options.vkd3dFrameRate = envVal;
+            hasManagedFlags = true;
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        case 'OBS_VKCAPTURE':
+          if (envVal === '1') {
+            options.obsVkCapture = true;
             hasManagedFlags = true;
           } else {
             customPrefixTokens.push(tok.raw);

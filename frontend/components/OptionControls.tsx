@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react';
 import {
   DXVK_FPS_PRESETS,
+  GAMESCOPE_SHARPNESS_PRESETS,
   getResolutionPresets,
   REFRESH_RATE_PRESETS,
   type HelpKey,
@@ -520,6 +521,9 @@ export function OptionResolutionRow({
 
 interface OptionRefreshRateRowProps extends BaseControlProps {
   value: string;
+  presets?: readonly string[];
+  unitSuffix?: string;
+  placeholder?: string;
   onChange: (value: string) => void;
 }
 
@@ -531,10 +535,15 @@ export function OptionRefreshRateRow({
   onToggleHelp,
   disabled = false,
   value,
+  presets = REFRESH_RATE_PRESETS,
+  unitSuffix = 'Hz',
+  placeholder,
   onChange,
   lang = 'en',
 }: OptionRefreshRateRowProps) {
   const ctrl = getUiStrings(lang).controls;
+  const resolvedPlaceholder = placeholder ?? ctrl.hzPlaceholder;
+  const chipSuffix = unitSuffix === 'Hz' ? 'Hz' : ` ${unitSuffix}`;
 
   return (
     <div
@@ -561,16 +570,17 @@ export function OptionRefreshRateRow({
           >
             {ctrl.auto}
           </button>
-          {REFRESH_RATE_PRESETS.map((hz) => (
+          {presets.map((preset) => (
             <button
-              key={hz}
+              key={preset}
               type="button"
               className="plm-chip-btn"
-              data-active={value.trim() === hz ? 'true' : 'false'}
+              data-active={value.trim() === preset ? 'true' : 'false'}
               disabled={disabled}
-              onClick={() => onChange(hz)}
+              onClick={() => onChange(preset)}
             >
-              {hz}Hz
+              {preset}
+              {chipSuffix}
             </button>
           ))}
         </div>
@@ -580,10 +590,120 @@ export function OptionRefreshRateRow({
           style={{ width: '86px', flexShrink: 0 }}
           value={value}
           disabled={disabled}
-          placeholder={ctrl.hzPlaceholder}
-          aria-label={`${title} - ${ctrl.hzPlaceholder}`}
+          placeholder={resolvedPlaceholder}
+          aria-label={`${title} - ${resolvedPlaceholder}`}
           onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
         />
+      </div>
+      <HelpCard
+        helpKey={helpKey}
+        activeKey={activeHelpKey}
+        onClose={() => onToggleHelp(null)}
+        lang={lang}
+      />
+    </div>
+  );
+}
+
+interface OptionSharpnessRowProps extends BaseControlProps {
+  value: string;
+  sub?: boolean;
+  onChange: (value: string) => void;
+}
+
+export function OptionSharpnessRow({
+  title,
+  flagHint,
+  description,
+  helpKey,
+  activeHelpKey,
+  onToggleHelp,
+  disabled = false,
+  sub = false,
+  value,
+  onChange,
+  lang = 'en',
+}: OptionSharpnessRowProps) {
+  const trimmed = value.trim();
+  const parsed = /^\d+$/.test(trimmed) ? Math.min(20, Math.max(0, Number(trimmed))) : null;
+  const sliderVal = parsed ?? 2;
+  const ctrl = getUiStrings(lang).controls;
+
+  return (
+    <div
+      className={`plm-option-row ${sub ? 'plm-option-row--sub' : ''}`.trim()}
+      data-disabled={disabled ? 'true' : 'false'}
+      data-active={trimmed.length > 0 ? 'true' : 'false'}
+    >
+      <div className="plm-option-main">
+        <ControlHeader
+          title={title}
+          flagHint={flagHint}
+          description={description ?? ctrl.sharpnessRangeHint}
+          helpKey={helpKey}
+          activeHelpKey={activeHelpKey}
+          onToggleHelp={onToggleHelp}
+          lang={lang}
+        />
+        <span className="plm-range-value">{trimmed !== '' ? trimmed : ctrl.auto}</span>
+      </div>
+
+      <div className="plm-range-row">
+        <input
+          type="range"
+          min={0}
+          max={20}
+          step={1}
+          className="plm-range-input"
+          disabled={disabled}
+          value={sliderVal}
+          onChange={(e) => {
+            const val = Math.min(20, Math.max(0, Number(e.target.value)));
+            onChange(String(val));
+          }}
+        />
+        <input
+          type="number"
+          min={0}
+          max={20}
+          className="plm-native-input plm-res-num"
+          placeholder={ctrl.sharpnessPlaceholder}
+          disabled={disabled}
+          value={value}
+          onChange={(e) => {
+            const digits = e.target.value.replace(/[^\d]/g, '');
+            if (!digits) {
+              onChange('');
+              return;
+            }
+            const clamped = Math.min(20, Math.max(0, Number(digits)));
+            onChange(String(clamped));
+          }}
+        />
+      </div>
+
+      <div className="plm-chip-row">
+        <button
+          type="button"
+          className="plm-chip-btn"
+          data-active={trimmed === '' ? 'true' : 'false'}
+          disabled={disabled}
+          onClick={() => onChange('')}
+        >
+          {ctrl.auto}
+        </button>
+        {GAMESCOPE_SHARPNESS_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            className="plm-chip-btn"
+            data-active={trimmed === preset ? 'true' : 'false'}
+            disabled={disabled}
+            onClick={() => onChange(preset)}
+          >
+            {preset}
+          </button>
+        ))}
       </div>
       <HelpCard
         helpKey={helpKey}

@@ -86,6 +86,8 @@ test('normalizeProfilesStore trata apps vazio serializado como array pelo Lua cj
       protonUpscalerUpgrade: true,
       disableWayland: true,
       enableWayland: true,
+      protonFsr4Rdna3Upgrade: true,
+      protonFsr4Upgrade: true,
     },
     apps: [],
   });
@@ -95,6 +97,11 @@ test('normalizeProfilesStore trata apps vazio serializado como array pelo Lua cj
   assert.equal(normalized.global.protonUpscalerUpgrade, true);
   assert.equal(normalized.global.disableWayland, true);
   assert.equal(normalized.global.enableWayland, false);
+  assert.equal(normalized.global.protonFsr4Rdna3Upgrade, true);
+  assert.equal(normalized.global.protonFsr4Upgrade, false);
+  assert.equal(normalized.global.wineDllOverrides, '');
+  assert.equal(normalized.global.obsVkCapture, false);
+  assert.equal(normalized.global.gamescopeSharpness, '');
   assert.deepEqual(normalized.apps, {});
 
   assert.equal(normalizeLanguage(undefined), 'en');
@@ -114,7 +121,7 @@ test('todas as entradas do catálogo de ajuda ? possuem explicação completa em
   const enKeys = Object.keys(OPTION_HELP_BY_LANG.en) as Array<keyof typeof OPTION_HELP>;
   const ptKeys = Object.keys(OPTION_HELP_BY_LANG['pt-BR']) as Array<keyof typeof OPTION_HELP>;
 
-  assert.ok(enKeys.length >= 35);
+  assert.ok(enKeys.length >= 58);
   assert.deepEqual(enKeys, ptKeys);
 
   for (const lang of ['en', 'pt-BR'] as const) {

@@ -65,6 +65,14 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     ? false
     : asBoolean(obj.enableWayland, defaults.enableWayland);
 
+  const protonFsr4Rdna3Upgrade = asBoolean(
+    obj.protonFsr4Rdna3Upgrade,
+    defaults.protonFsr4Rdna3Upgrade,
+  );
+  const protonFsr4Upgrade = protonFsr4Rdna3Upgrade
+    ? false
+    : asBoolean(obj.protonFsr4Upgrade, defaults.protonFsr4Upgrade);
+
   return {
     protonUpscalerUpgrade: asBoolean(obj.protonUpscalerUpgrade, defaults.protonUpscalerUpgrade),
     protonUpscalerInfo: asBoolean(obj.protonUpscalerInfo, defaults.protonUpscalerInfo),
@@ -78,18 +86,34 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     disableWayland,
     disablePipewire: asBoolean(obj.disablePipewire, defaults.disablePipewire),
 
-    protonFsr4Upgrade: asBoolean(obj.protonFsr4Upgrade, defaults.protonFsr4Upgrade),
+    protonFsr4Upgrade,
+    protonFsr4Rdna3Upgrade,
     protonMlfgUpgrade: asBoolean(obj.protonMlfgUpgrade, defaults.protonMlfgUpgrade),
+    protonXessUpgrade: asBoolean(obj.protonXessUpgrade, defaults.protonXessUpgrade),
+    protonEnableNvapi: asBoolean(obj.protonEnableNvapi, defaults.protonEnableNvapi),
+    protonDlssUpgrade: asBoolean(obj.protonDlssUpgrade, defaults.protonDlssUpgrade),
+    protonEnableNgxUpdater: asBoolean(obj.protonEnableNgxUpdater, defaults.protonEnableNgxUpdater),
+    protonDlssIndicator: asBoolean(obj.protonDlssIndicator, defaults.protonDlssIndicator),
+    protonHideNvidiaGpu: asBoolean(obj.protonHideNvidiaGpu, defaults.protonHideNvidiaGpu),
     enableWayland,
     enableHdr: asBoolean(obj.enableHdr, defaults.enableHdr),
+    dxvkHdr: asBoolean(obj.dxvkHdr, defaults.dxvkHdr),
+    enableHdrWsi: asBoolean(obj.enableHdrWsi, defaults.enableHdrWsi),
     useNtsync: asBoolean(obj.useNtsync, defaults.useNtsync),
+    protonUseWow64: asBoolean(obj.protonUseWow64, defaults.protonUseWow64),
+    protonLocalShaderCache: asBoolean(obj.protonLocalShaderCache, defaults.protonLocalShaderCache),
+    wineDllOverrides: asString(obj.wineDllOverrides, defaults.wineDllOverrides),
+    protonUseWined3d: asBoolean(obj.protonUseWined3d, defaults.protonUseWined3d),
+    protonNoD3d11: asBoolean(obj.protonNoD3d11, defaults.protonNoD3d11),
     noEsync: asBoolean(obj.noEsync, defaults.noEsync),
     noFsync: asBoolean(obj.noFsync, defaults.noFsync),
     protonLog: asBoolean(obj.protonLog, defaults.protonLog),
 
     gamemode: asBoolean(obj.gamemode, defaults.gamemode),
     mangohud: asBoolean(obj.mangohud, defaults.mangohud),
+    obsVkCapture: asBoolean(obj.obsVkCapture, defaults.obsVkCapture),
     dxvkFrameRate: asString(obj.dxvkFrameRate, defaults.dxvkFrameRate),
+    vkd3dFrameRate: asString(obj.vkd3dFrameRate, defaults.vkd3dFrameRate),
     unlimitedShaderCache: asBoolean(obj.unlimitedShaderCache, defaults.unlimitedShaderCache),
 
     gamescopeEnabled: asBoolean(obj.gamescopeEnabled, defaults.gamescopeEnabled),
@@ -98,12 +122,25 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     gamescopeOutputWidth: asString(obj.gamescopeOutputWidth, defaults.gamescopeOutputWidth),
     gamescopeOutputHeight: asString(obj.gamescopeOutputHeight, defaults.gamescopeOutputHeight),
     gamescopeRefreshRate: asString(obj.gamescopeRefreshRate, defaults.gamescopeRefreshRate),
+    gamescopeUnfocusedRefreshRate: asString(
+      obj.gamescopeUnfocusedRefreshRate,
+      defaults.gamescopeUnfocusedRefreshRate,
+    ),
     gamescopeDisplayMode: normalizeDisplayMode(obj.gamescopeDisplayMode),
+    gamescopeForceWindowsFullscreen: asBoolean(
+      obj.gamescopeForceWindowsFullscreen,
+      defaults.gamescopeForceWindowsFullscreen,
+    ),
     gamescopeAdaptiveSync: asBoolean(obj.gamescopeAdaptiveSync, defaults.gamescopeAdaptiveSync),
     gamescopeImmediateFlips: asBoolean(obj.gamescopeImmediateFlips, defaults.gamescopeImmediateFlips),
     gamescopeHdrEnabled: asBoolean(obj.gamescopeHdrEnabled, defaults.gamescopeHdrEnabled),
+    gamescopeHdrItmEnable: asBoolean(obj.gamescopeHdrItmEnable, defaults.gamescopeHdrItmEnable),
     gamescopeFilter: normalizeFilter(obj.gamescopeFilter),
+    gamescopeSharpness: asString(obj.gamescopeSharpness, defaults.gamescopeSharpness),
     gamescopeForceGrabCursor: asBoolean(obj.gamescopeForceGrabCursor, defaults.gamescopeForceGrabCursor),
+    gamescopeExposeWayland: asBoolean(obj.gamescopeExposeWayland, defaults.gamescopeExposeWayland),
+    gamescopeMangoApp: asBoolean(obj.gamescopeMangoApp, defaults.gamescopeMangoApp),
+    gamescopeRt: asBoolean(obj.gamescopeRt, defaults.gamescopeRt),
   };
 }
 

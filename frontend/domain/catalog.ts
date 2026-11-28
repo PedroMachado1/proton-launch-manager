@@ -46,19 +46,19 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'proton',
       title: 'Official Proton / GE-Proton & Compatibility',
       shortTitle: 'GE-Proton / General',
-      subtitle: 'Compatibility options for GE-Proton, Proton Experimental/Official, and diagnostics.',
+      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, Wine DLL overrides, and compatibility fallbacks.',
     },
     {
       id: 'performance',
       title: 'Performance & Monitoring Utilities',
       shortTitle: 'Performance',
-      subtitle: 'System wrappers (GameMode, MangoHud), DXVK frame limiter, and expanded shader cache.',
+      subtitle: 'System wrappers (GameMode, MangoHud, OBS capture), DXVK/VKD3D frame limiters, and expanded shader cache.',
     },
     {
       id: 'gamescope',
       title: 'Gamescope (Valve Micro-compositor)',
       shortTitle: 'Gamescope',
-      subtitle: 'Internal/output resolution, refresh rate, VRR, low latency, HDR, and cursor grab controls.',
+      subtitle: 'Internal/output resolution, Hz & unfocused FPS caps, VRR, low latency, HDR/ITM, sharpness, Wayland, and MangoApp.',
     },
   ],
   'pt-BR': [
@@ -72,19 +72,19 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'proton',
       title: 'Proton Oficial / GE-Proton & Compatibilidade Geral',
       shortTitle: 'GE-Proton / Geral',
-      subtitle: 'Opções de compatibilidade para GE-Proton, Proton Experimental/Oficial e diagnóstico.',
+      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, overrides de DLL para mods e fallbacks.',
     },
     {
       id: 'performance',
       title: 'Utilitários de Performance e Monitoramento',
       shortTitle: 'Performance',
-      subtitle: 'Wrappers de sistema (GameMode, MangoHud), limitador DXVK e cache expandido de shaders.',
+      subtitle: 'Wrappers (GameMode, MangoHud, captura OBS), limitadores DXVK/VKD3D e cache expandido de shaders.',
     },
     {
       id: 'gamescope',
       title: 'Gamescope (Micro-compositor Valve)',
       shortTitle: 'Gamescope',
-      subtitle: 'Controle de resolução interna/saída, taxa de Hz, VRR, baixa latência, HDR e captura de cursor.',
+      subtitle: 'Resolução interna/saída, limites de Hz e sem foco, VRR, baixa latência, HDR/ITM, nitidez, Wayland e MangoApp.',
     },
   ],
 };
@@ -212,7 +212,19 @@ export function getResolutionPresets(lang: UiLanguage = 'en'): readonly Resoluti
 
 export const REFRESH_RATE_PRESETS: readonly string[] = ['60', '120', '144', '165', '180', '240'];
 
+export const GAMESCOPE_UNFOCUSED_FPS_PRESETS: readonly string[] = ['15', '30', '60'];
+
+export const GAMESCOPE_SHARPNESS_PRESETS: readonly string[] = ['0', '2', '5', '10', '20'];
+
 export const DXVK_FPS_PRESETS: readonly string[] = ['60', '120', '144', '175'];
+
+export const DLL_OVERRIDE_PRESETS: readonly string[] = [
+  'dinput8=n,b',
+  'version=n,b',
+  'dxgi=n,b',
+  'winmm=n,b',
+  'bink2w64=n,b',
+];
 
 export type HelpKey =
   | 'protonUpscalerUpgrade'
@@ -227,27 +239,50 @@ export type HelpKey =
   | 'disableWayland'
   | 'disablePipewire'
   | 'protonFsr4Upgrade'
+  | 'protonFsr4Rdna3Upgrade'
   | 'protonMlfgUpgrade'
+  | 'protonXessUpgrade'
+  | 'protonEnableNvapi'
+  | 'protonDlssUpgrade'
+  | 'protonEnableNgxUpdater'
+  | 'protonDlssIndicator'
+  | 'protonHideNvidiaGpu'
   | 'enableWayland'
   | 'enableHdr'
+  | 'dxvkHdr'
+  | 'enableHdrWsi'
   | 'useNtsync'
+  | 'protonUseWow64'
+  | 'protonLocalShaderCache'
+  | 'wineDllOverrides'
+  | 'protonUseWined3d'
+  | 'protonNoD3d11'
   | 'noEsync'
   | 'noFsync'
   | 'protonLog'
   | 'gamemode'
   | 'mangohud'
+  | 'obsVkCapture'
   | 'dxvkFrameRate'
+  | 'vkd3dFrameRate'
   | 'unlimitedShaderCache'
   | 'gamescopeEnabled'
   | 'gamescopeInternalResolution'
   | 'gamescopeOutputResolution'
   | 'gamescopeRefreshRate'
+  | 'gamescopeUnfocusedRefreshRate'
   | 'gamescopeDisplayMode'
+  | 'gamescopeForceWindowsFullscreen'
   | 'gamescopeAdaptiveSync'
   | 'gamescopeImmediateFlips'
   | 'gamescopeHdrEnabled'
+  | 'gamescopeHdrItmEnable'
   | 'gamescopeFilter'
+  | 'gamescopeSharpness'
   | 'gamescopeForceGrabCursor'
+  | 'gamescopeExposeWayland'
+  | 'gamescopeMangoApp'
+  | 'gamescopeRt'
   | 'extraArgs'
   | 'customPrefixArgs';
 
@@ -343,10 +378,18 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
     protonFsr4Upgrade: {
       title: 'FSR 4 Upgrade (GE-Proton)',
       whatItDoes:
-        'GE-Proton specific variable (not needed on Salkim) that upgrades FSR 3.1 DLLs to FSR 4 on supported AMD GPUs.',
+        'GE-Proton specific variable (not needed on Salkim) that upgrades FSR 3.1 DLLs to FSR 4 on supported AMD RDNA 4 GPUs.',
       flag: 'PROTON_FSR4_UPGRADE=1',
       whenToUse: 'Enable when playing FSR 3.1 games with GE-Proton on AMD RDNA 4 GPUs.',
-      warning: 'Requires an FSR 4 capable AMD GPU (RDNA 4) and a recent GE-Proton release.',
+      warning: 'Requires an FSR 4 capable AMD GPU (RDNA 4) and a recent GE-Proton release. Mutually exclusive with FSR 4 RDNA 3 Upgrade.',
+    },
+    protonFsr4Rdna3Upgrade: {
+      title: 'FSR 4 Upgrade for RDNA 3 (GE-Proton)',
+      whatItDoes:
+        'Enables the GE-Proton compatibility upgrade path that swaps FSR 3.1 DLLs for the RDNA 3 FSR 4 library on AMD RX 7000 series GPUs.',
+      flag: 'PROTON_FSR4_RDNA3_UPGRADE=1',
+      whenToUse: 'Use on AMD Radeon RX 7000 (RDNA 3) GPUs with recent GE-Proton builds in FSR 3.1 titles.',
+      warning: 'Intended specifically for RDNA 3 GPUs; may incur a higher GPU frame cost than FSR 3.1. Disables standard FSR 4 Upgrade automatically.',
     },
     protonMlfgUpgrade: {
       title: 'MLFG Frame Generation Upgrade (GE-Proton)',
@@ -354,6 +397,49 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
         'GE-Proton specific variable that enables upgrading Machine Learning Frame Generation modules.',
       flag: 'PROTON_MLFG_UPGRADE=1',
       whenToUse: 'Combine with a recent GE-Proton release on supported GPUs to upgrade the ML Frame Generation module.',
+    },
+    protonXessUpgrade: {
+      title: 'Intel XeSS Upgrade (GE-Proton)',
+      whatItDoes:
+        'Automatically downloads and injects an updated Intel XeSS DLL into games that ship an older XeSS version.',
+      flag: 'PROTON_XESS_UPGRADE=1',
+      whenToUse: 'Use in games with older XeSS 1.x implementations to benefit from newer XeSS quality and stability improvements.',
+    },
+    protonEnableNvapi: {
+      title: 'Enable NVIDIA NVAPI (DXVK / VKD3D-NVAPI)',
+      whatItDoes:
+        'Exposes NVIDIA NVAPI calls through DXVK/VKD3D-NVAPI so games detect GeForce capabilities like DLSS, Reflex, and PhysX/RTX extensions.',
+      flag: 'PROTON_ENABLE_NVAPI=1',
+      whenToUse: 'Enable on NVIDIA GPUs when a game hides DLSS or NVIDIA Reflex options under Proton.',
+    },
+    protonDlssUpgrade: {
+      title: 'Automatic DLSS Upgrade (GE-Proton)',
+      whatItDoes:
+        'Automatically downloads and injects the latest NVIDIA DLSS Super Resolution, Ray Reconstruction, and Frame Generation DLLs without altering game files.',
+      flag: 'PROTON_DLSS_UPGRADE=1',
+      whenToUse: 'Recommended on NVIDIA RTX GPUs with GE-Proton to replace outdated game-bundled DLSS DLLs.',
+    },
+    protonEnableNgxUpdater: {
+      title: 'Enable NVIDIA NGX Updater',
+      whatItDoes:
+        'Allows NVIDIA driver NGX components to fetch and apply updated DLSS transformer/preset models inside the Proton prefix.',
+      flag: 'PROTON_ENABLE_NGX_UPDATER=1',
+      whenToUse: 'Combine with NVIDIA drivers and PROTON_DLSS_UPGRADE=1 when using newer DLSS overrides.',
+    },
+    protonDlssIndicator: {
+      title: 'On-Screen DLSS Diagnostic Indicator',
+      whatItDoes:
+        'Displays NVIDIA driver on-screen overlay text showing the active DLSS DLL version, preset letter, and scaling resolution.',
+      flag: 'PROTON_DLSS_INDICATOR=1',
+      whenToUse: 'Enable temporarily to verify that DLSS or upgraded DLSS presets are active, then disable for regular gameplay.',
+    },
+    protonHideNvidiaGpu: {
+      title: 'Hide NVIDIA GPU (PROTON_HIDE_NVIDIA_GPU)',
+      whatItDoes:
+        'Hides the dedicated NVIDIA GPU from Wine/DXVK device queries, making the game see another adapter or generic GPU identity.',
+      flag: 'PROTON_HIDE_NVIDIA_GPU=1',
+      whenToUse: 'Troubleshooting workaround on hybrid-GPU laptops or older titles that crash when querying NVIDIA-specific extensions.',
+      warning: 'Disables NVIDIA-only features like DLSS and Reflex while active; leave off unless troubleshooting.',
     },
     enableWayland: {
       title: 'Enable Native Wayland (GE-Proton / Experimental)',
@@ -370,12 +456,63 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: 'PROTON_ENABLE_HDR=1',
       whenToUse: 'Enable alongside the native Wayland driver (or Gamescope with HDR) on calibrated HDR displays.',
     },
+    dxvkHdr: {
+      title: 'Force DXVK HDR Swapchain (DXVK_HDR)',
+      whatItDoes:
+        'Instructs DXVK to expose HDR10 output formats and metadata for DirectX 9/10/11 games when running inside an HDR Wayland/Gamescope session.',
+      flag: 'DXVK_HDR=1',
+      whenToUse: 'Enable for DX11 games whose HDR toggle remains grayed out inside Gamescope --hdr-enabled or native Wayland HDR.',
+    },
+    enableHdrWsi: {
+      title: 'Enable Vulkan HDR WSI Layer (ENABLE_HDR_WSI)',
+      whatItDoes:
+        'Activates the external Vulkan HDR WSI layer to expose VK_EXT_swapchain_colorspace and HDR metadata extensions to Proton/Gamescope.',
+      flag: 'ENABLE_HDR_WSI=1',
+      whenToUse: 'Needed on setups or NVIDIA/Mesa combinations that rely on vk-hdr-layer-kwin6 or HDR WSI layer for Wayland HDR.',
+    },
     useNtsync: {
       title: 'NTSync Synchronization',
       whatItDoes:
         'Uses the modern Linux kernel NTSync synchronization primitive, reducing CPU overhead and improving frame times in demanding games.',
       flag: 'PROTON_USE_NTSYNC=1',
       whenToUse: 'Recommended on recent Linux kernels (6.14+) with the ntsync module loaded for CPU-bound games.',
+    },
+    protonUseWow64: {
+      title: 'Wine WOW64 Mode (PROTON_USE_WOW64)',
+      whatItDoes:
+        'Runs 32-bit Windows games through Wine new WOW64 mode without requiring 32-bit host Unix libraries, shrinking prefix overhead.',
+      flag: 'PROTON_USE_WOW64=1',
+      whenToUse: 'Useful for 32-bit games on minimal/64-bit-only Linux distros or newer GE-Proton builds testing WOW64.',
+    },
+    protonLocalShaderCache: {
+      title: 'Per-Game Local Shader Cache',
+      whatItDoes:
+        'Stores compiled GPU shaders inside the game own Wine prefix instead of Steam shared shader pre-cache directories.',
+      flag: 'PROTON_LOCAL_SHADER_CACHE=1',
+      whenToUse: 'Useful to isolate corrupted shader caches per game or when moving/backing up a single game prefix.',
+    },
+    wineDllOverrides: {
+      title: 'Wine DLL Overrides for Mods (WINEDLLOVERRIDES)',
+      whatItDoes:
+        'Tells Wine which DLLs to load natively from the game folder before built-in Wine DLLs (e.g. dinput8=n,b for mod loaders, ReShade, or SpecialK).',
+      flag: 'WINEDLLOVERRIDES="<dll1>=n,b;<dll2>=n,b"',
+      whenToUse: 'Required whenever installing asi loaders, script extenders, ReShade (dxgi=n,b), or community fix DLLs in a game directory.',
+      warning: 'ANTI-CHEAT WARNING: Do not load unsigned DLL overrides in competitive online games with Anti-Cheat.',
+    },
+    protonUseWined3d: {
+      title: 'Fallback to WineD3D OpenGL (PROTON_USE_WINED3D)',
+      whatItDoes:
+        'Bypasses DXVK and VKD3D-Proton and translates DirectX calls to OpenGL via Wine built-in WineD3D backend.',
+      flag: 'PROTON_USE_WINED3D=1',
+      whenToUse: 'Last-resort fallback for GPUs lacking Vulkan support or older titles with severe rendering glitches under DXVK.',
+      warning: 'Significantly slower than DXVK/VKD3D-Proton in modern games; use only for legacy titles or troubleshooting.',
+    },
+    protonNoD3d11: {
+      title: 'Disable Direct3D 11 (PROTON_NO_D3D11)',
+      whatItDoes:
+        'Hides d3d11.dll from the game so hybrid DX9/DX11 titles fall back to Direct3D 9 or an alternate renderer automatically.',
+      flag: 'PROTON_NO_D3D11=1',
+      whenToUse: 'Helpful in older games that crash or stutter badly on an experimental DX11 path while offering a stable DX9 path.',
     },
     noEsync: {
       title: 'Disable Esync (Troubleshooting)',
@@ -411,17 +548,31 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
     mangohud: {
       title: 'MangoHud (mangohud)',
       whatItDoes:
-        'Enables the external MangoHud overlay to monitor FPS, frametime, CPU/GPU load, and temperatures. Avoid using together with PROTON_HUD.',
+        'Enables the external MangoHud overlay to monitor FPS, frametime, CPU/GPU load, and temperatures. Avoid using together with PROTON_HUD or Gamescope --mangoapp.',
       flag: 'mangohud',
-      whenToUse: 'Use when you prefer MangoHud custom layouts or when running outside Proton-Salkim.',
-      warning: 'If PROTON_HUD is also enabled, two separate HUD overlays will appear at once.',
+      whenToUse: 'Use when running outside Gamescope and outside Proton-Salkim PROTON_HUD. Inside Gamescope, prefer --mangoapp instead.',
+      warning: 'Avoid combining with PROTON_HUD (two overlays) or Gamescope --mangoapp.',
+    },
+    obsVkCapture: {
+      title: 'OBS Vulkan Game Capture (OBS_VKCAPTURE)',
+      whatItDoes:
+        'Enables the obs-vkcapture Vulkan layer so OBS Studio can capture the game directly with minimal overhead on Wayland and inside Gamescope.',
+      flag: 'OBS_VKCAPTURE=1',
+      whenToUse: 'Enable when recording or streaming games via the OBS Game Capture (obs-vkcapture) plugin.',
     },
     dxvkFrameRate: {
-      title: 'Limit FPS via DXVK (DXVK_FRAME_RATE)',
+      title: 'Limit FPS via DXVK (DirectX 8 / 9 / 10 / 11)',
       whatItDoes:
-        'Caps frame rate directly in DXVK/VKD3D-Proton with very consistent frame pacing. Great for keeping FPS inside your FreeSync/VRR range.',
+        'Caps frame rate directly inside DXVK for DirectX 8/9/10/11 titles with very consistent frame pacing. For DirectX 12 games, use VKD3D_FRAME_RATE below.',
       flag: 'DXVK_FRAME_RATE=<number> (e.g. 60, 120, 144, 175)',
-      whenToUse: 'Ideal for capping FPS slightly below your monitor max refresh (e.g. 175 on a 180Hz display) for stable VRR and lower power draw.',
+      whenToUse: 'Ideal for DX9/10/11 titles to cap FPS slightly below your monitor max refresh (e.g. 175 on 180Hz) for stable VRR and lower power draw.',
+    },
+    vkd3dFrameRate: {
+      title: 'Limit FPS via VKD3D-Proton (DirectX 12)',
+      whatItDoes:
+        'Caps frame rate directly in VKD3D-Proton for DirectX 12 games with lower latency and steadier frame pacing than many in-game limiters.',
+      flag: 'VKD3D_FRAME_RATE=<number> (e.g. 60, 120, 144, 175)',
+      whenToUse: 'Use on DirectX 12 games where DXVK_FRAME_RATE does not apply, especially to stay within your monitor VRR window.',
     },
     unlimitedShaderCache: {
       title: 'Expanded Shader Cache (12 GB)',
@@ -461,12 +612,26 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: '-r <value> (e.g. 60, 120, 144, 165, 180, 240)',
       whenToUse: 'Set to your monitor maximum refresh rate (e.g. 180 Hz) to prevent games from locking at 60 Hz.',
     },
+    gamescopeUnfocusedRefreshRate: {
+      title: 'Unfocused FPS Limit (-o)',
+      whatItDoes:
+        'Limits the nested frame rate when the Gamescope window loses focus (e.g. Alt+Tab), reducing GPU load, fan noise, and power draw.',
+      flag: '-o <fps> (e.g. 15, 30, 60)',
+      whenToUse: 'Great for heavy games when you frequently Alt+Tab to browsers or Discord without wanting the GPU pinned at 100%.',
+    },
     gamescopeDisplayMode: {
       title: 'Display Mode (-f / -b)',
       whatItDoes:
         '-f runs Gamescope in dedicated fullscreen mode; -b creates a borderless window.',
       flag: '-f (Fullscreen) | -b (Borderless) | None',
       whenToUse: 'Prefer -f (Fullscreen) for lowest latency and reliable VRR, or -b when Alt+Tabbing frequently.',
+    },
+    gamescopeForceWindowsFullscreen: {
+      title: 'Force Game Windows Fullscreen (--force-windows-fullscreen)',
+      whatItDoes:
+        'Forces nested game windows to fill the Gamescope internal resolution bounds instead of opening as smaller centered windows.',
+      flag: '--force-windows-fullscreen',
+      whenToUse: 'Useful for older games, RPGs, or launchers that ignore fullscreen requests or get stuck in a tiny window inside Gamescope.',
     },
     gamescopeAdaptiveSync: {
       title: 'Adaptive Sync / FreeSync / VRR (--adaptive-sync)',
@@ -489,6 +654,13 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: '--hdr-enabled',
       whenToUse: 'Use in Wayland sessions with HDR enabled in KDE Plasma/GNOME for games with native HDR or DXVK HDR.',
     },
+    gamescopeHdrItmEnable: {
+      title: 'Inverse Tone Mapping / Auto-HDR (--hdr-itm-enable)',
+      whatItDoes:
+        'Enables Inverse Tone Mapping in Gamescope to expand SDR-only games dynamically into an HDR output container.',
+      flag: '--hdr-itm-enable',
+      whenToUse: 'Use together with --hdr-enabled on SDR games to brighten highlights on HDR displays.',
+    },
     gamescopeFilter: {
       title: 'Gamescope Built-in Upscaling (-F)',
       whatItDoes:
@@ -496,12 +668,42 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: '-F <linear | nearest | fsr | nis>',
       whenToUse: 'Use fsr or nis for sharper upscaling from lower resolutions, nearest for pixel art, and linear for smooth downsampling.',
     },
+    gamescopeSharpness: {
+      title: 'FSR / NIS Upscaler Sharpness (--sharpness)',
+      whatItDoes:
+        'Controls the sharpening pass strength used by Gamescope FSR or NIS filters, from 0 (maximum sharpness) to 20 (minimum sharpness).',
+      flag: '--sharpness <0..20>',
+      whenToUse: 'Fine-tune clarity when scaling up with -F fsr or -F nis. Lower values (e.g. 0 to 5) give crisper edges.',
+    },
     gamescopeForceGrabCursor: {
       title: 'Force Cursor Grab (--force-grab-cursor)',
       whatItDoes:
         'Prevents the mouse cursor from escaping onto another monitor during first- or third-person games.',
       flag: '--force-grab-cursor',
       whenToUse: 'Essential in multi-monitor setups if the mouse leaves the game window while turning the camera.',
+    },
+    gamescopeExposeWayland: {
+      title: 'Expose Wayland Socket (--expose-wayland)',
+      whatItDoes:
+        'Exposes an xdg-shell Wayland socket inside Gamescope so native Wayland clients and Wine/Proton Wayland drivers can connect directly instead of XWayland.',
+      flag: '--expose-wayland',
+      whenToUse: 'Use when combining Gamescope with Proton native Wayland (PROTON_ENABLE_WAYLAND=1) or native Wayland Linux games.',
+    },
+    gamescopeMangoApp: {
+      title: 'Gamescope MangoApp Overlay (--mangoapp)',
+      whatItDoes:
+        'Renders MangoHud natively as an integrated Gamescope composition layer instead of wrapping the game with the external mangohud command.',
+      flag: '--mangoapp',
+      whenToUse: 'Preferred way to display MangoHud metrics inside Gamescope without wrapper compatibility issues.',
+      warning: 'Do not combine --mangoapp with the external mangohud wrapper or PROTON_HUD at the same time.',
+    },
+    gamescopeRt: {
+      title: 'Real-Time Priority (--rt)',
+      whatItDoes:
+        'Requests real-time CPU scheduling priority for the Gamescope compositor thread to reduce presentation jitter under heavy system load.',
+      flag: '--rt',
+      whenToUse: 'Useful if background tasks cause micro-stutters while running inside Gamescope.',
+      warning: 'Requires RTKit or rtprio limits configured on your Linux system; otherwise Gamescope logs a permission warning and falls back.',
     },
 
     // Extras
@@ -609,10 +811,18 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
     protonFsr4Upgrade: {
       title: 'Upgrade FSR 4 (GE-Proton)',
       whatItDoes:
-        'Variável específica para o GE-Proton (não necessária no Salkim) que ativa a atualização das DLLs do FSR 3.1 para o FSR 4 em placas AMD compatíveis.',
+        'Variável específica para o GE-Proton (não necessária no Salkim) que ativa a atualização das DLLs do FSR 3.1 para o FSR 4 em placas AMD RDNA 4 compatíveis.',
       flag: 'PROTON_FSR4_UPGRADE=1',
       whenToUse: 'Ative ao rodar jogos com FSR 3.1 usando GE-Proton em GPUs AMD RDNA 4.',
-      warning: 'Exige GPU AMD compatível com FSR 4 (RDNA 4) e versão recente do GE-Proton.',
+      warning: 'Exige GPU AMD compatível com FSR 4 (RDNA 4) e versão recente do GE-Proton. Mutuamente exclusivo com o Upgrade FSR 4 RDNA 3.',
+    },
+    protonFsr4Rdna3Upgrade: {
+      title: 'Upgrade FSR 4 para RDNA 3 (GE-Proton)',
+      whatItDoes:
+        'Ativa no GE-Proton o caminho de compatibilidade que substitui DLLs FSR 3.1 pela biblioteca FSR 4 voltada para GPUs AMD série RX 7000 (RDNA 3).',
+      flag: 'PROTON_FSR4_RDNA3_UPGRADE=1',
+      whenToUse: 'Use em GPUs AMD Radeon RX 7000 (RDNA 3) com versões recentes do GE-Proton em jogos com FSR 3.1.',
+      warning: 'Voltado especificamente para RDNA 3; pode custar mais desempenho de GPU que FSR 3.1. Desmarca o Upgrade FSR 4 padrão automaticamente.',
     },
     protonMlfgUpgrade: {
       title: 'Upgrade Frame Generation MLFG (GE-Proton)',
@@ -620,6 +830,49 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
         'Variável específica para o GE-Proton que ativa o upgrade do gerador de quadros baseado em Machine Learning.',
       flag: 'PROTON_MLFG_UPGRADE=1',
       whenToUse: 'Combine com GE-Proton recente em GPUs suportadas para atualizar o módulo de Frame Generation via ML.',
+    },
+    protonXessUpgrade: {
+      title: 'Upgrade Intel XeSS (GE-Proton)',
+      whatItDoes:
+        'Baixa e injeta automaticamente uma DLL mais recente do Intel XeSS em jogos que trazem uma versão antiga embarcada.',
+      flag: 'PROTON_XESS_UPGRADE=1',
+      whenToUse: 'Use em jogos com XeSS 1.x antigo para aproveitar melhorias de qualidade e estabilidade de versões recentes.',
+    },
+    protonEnableNvapi: {
+      title: 'Ativar NVIDIA NVAPI (DXVK / VKD3D-NVAPI)',
+      whatItDoes:
+        'Expõe a camada NVAPI da NVIDIA via DXVK/VKD3D-NVAPI para que o jogo reconheça recursos GeForce como DLSS, Reflex e extensões RTX/PhysX.',
+      flag: 'PROTON_ENABLE_NVAPI=1',
+      whenToUse: 'Ative em placas NVIDIA quando um jogo ocultar as opções de DLSS ou NVIDIA Reflex no Proton.',
+    },
+    protonDlssUpgrade: {
+      title: 'Upgrade Automático de DLSS (GE-Proton)',
+      whatItDoes:
+        'Baixa e substitui automaticamente as DLLs de DLSS Super Resolution, Ray Reconstruction e Frame Generation sem alterar os arquivos do jogo.',
+      flag: 'PROTON_DLSS_UPGRADE=1',
+      whenToUse: 'Recomendado em GPUs NVIDIA RTX no GE-Proton para atualizar DLLs DLSS antigas embutidas nos jogos.',
+    },
+    protonEnableNgxUpdater: {
+      title: 'Ativar Atualizador NGX da NVIDIA',
+      whatItDoes:
+        'Permite que os componentes NGX do driver NVIDIA baixem e apliquem modelos transformer/presets mais novos do DLSS no prefixo.',
+      flag: 'PROTON_ENABLE_NGX_UPDATER=1',
+      whenToUse: 'Combine com drivers NVIDIA atuais e PROTON_DLSS_UPGRADE=1 ao utilizar modelos DLSS mais novos.',
+    },
+    protonDlssIndicator: {
+      title: 'Indicador de Diagnóstico DLSS na Tela',
+      whatItDoes:
+        'Exibe um texto sobreposto pelo driver NVIDIA mostrando a versão ativa da DLL DLSS, preset usado e resolução de escala.',
+      flag: 'PROTON_DLSS_INDICATOR=1',
+      whenToUse: 'Ative temporariamente para confirmar se o DLSS atualizado está ativo e depois desligue para jogar.',
+    },
+    protonHideNvidiaGpu: {
+      title: 'Ocultar GPU NVIDIA (PROTON_HIDE_NVIDIA_GPU)',
+      whatItDoes:
+        'Esconde a placa NVIDIA dedicada das consultas Wine/DXVK, fazendo o jogo enxergar outra GPU ou adaptador genérico.',
+      flag: 'PROTON_HIDE_NVIDIA_GPU=1',
+      whenToUse: 'Solução de contorno para notebooks com GPU híbrida ou jogos antigos que fecham ao consultar extensões proprietárias NVIDIA.',
+      warning: 'Desabilita recursos exclusivos NVIDIA como DLSS e Reflex enquanto ativo; use apenas para troubleshooting.',
     },
     enableWayland: {
       title: 'Ativar Wayland Nativo (GE-Proton / Experimental)',
@@ -636,12 +889,63 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: 'PROTON_ENABLE_HDR=1',
       whenToUse: 'Ative junto ao driver Wayland nativo (ou Gamescope com HDR) em monitores HDR calibrados no desktop.',
     },
+    dxvkHdr: {
+      title: 'Forçar Swapchain HDR no DXVK (DXVK_HDR)',
+      whatItDoes:
+        'Instrui o DXVK a expor formatos de saída HDR10 e metadados para jogos DirectX 9/10/11 quando rodando em sessão Wayland ou Gamescope com HDR.',
+      flag: 'DXVK_HDR=1',
+      whenToUse: 'Ative em jogos DX11 cujo botão de HDR fica cinza mesmo usando Gamescope --hdr-enabled ou HDR nativo no Wayland.',
+    },
+    enableHdrWsi: {
+      title: 'Camada Vulkan HDR WSI (ENABLE_HDR_WSI)',
+      whatItDoes:
+        'Ativa a camada externa Vulkan HDR WSI para expor as extensões VK_EXT_swapchain_colorspace e metadados HDR ao Proton/Gamescope.',
+      flag: 'ENABLE_HDR_WSI=1',
+      whenToUse: 'Necessário em setups ou combinações NVIDIA/Mesa que dependem do vk-hdr-layer-kwin6 ou camada HDR WSI para HDR no Wayland.',
+    },
     useNtsync: {
       title: 'Sincronização NTSync',
       whatItDoes:
         'Utiliza a primitiva de sincronização NTSync do kernel Linux moderno, reduzindo overhead de CPU e melhorando o frametime em jogos pesados.',
       flag: 'PROTON_USE_NTSYNC=1',
       whenToUse: 'Recomendado em distros com kernel recente (6.14+) e módulo ntsync ativo para jogos limitados por CPU.',
+    },
+    protonUseWow64: {
+      title: 'Modo Wine WOW64 (PROTON_USE_WOW64)',
+      whatItDoes:
+        'Executa jogos Windows 32-bit pelo novo modo WOW64 do Wine sem depender de bibliotecas Unix 32-bit no sistema, reduzindo tamanho e overhead do prefixo.',
+      flag: 'PROTON_USE_WOW64=1',
+      whenToUse: 'Útil em jogos 32-bit em sistemas apenas 64-bit ou ao testar o modo WOW64 em builds recentes do GE-Proton.',
+    },
+    protonLocalShaderCache: {
+      title: 'Cache de Shaders Local por Jogo',
+      whatItDoes:
+        'Armazena shaders compilados da GPU dentro do próprio prefixo Wine do jogo em vez do diretório compartilhado de pré-cache da Steam.',
+      flag: 'PROTON_LOCAL_SHADER_CACHE=1',
+      whenToUse: 'Útil para isolar caches de shader corrompidos por título ou ao fazer backup isolado do prefixo de um jogo.',
+    },
+    wineDllOverrides: {
+      title: 'Overrides de DLL do Wine para Mods (WINEDLLOVERRIDES)',
+      whatItDoes:
+        'Diz ao Wine para carregar DLLs nativas da pasta do jogo antes das internas do Wine (ex: dinput8=n,b para mod loaders, ReShade ou SpecialK).',
+      flag: 'WINEDLLOVERRIDES="<dll1>=n,b;<dll2>=n,b"',
+      whenToUse: 'Obrigatório ao usar loaders de mods (.asi), Script Extenders, ReShade (dxgi=n,b) ou correções da comunidade via DLL.',
+      warning: 'ALERTA DE ANTI-CHEAT: Não use overrides de DLL não assinadas em jogos online competitivos com Anti-Cheat.',
+    },
+    protonUseWined3d: {
+      title: 'Fallback para WineD3D OpenGL (PROTON_USE_WINED3D)',
+      whatItDoes:
+        'Ignora o DXVK e o VKD3D-Proton e traduz chamadas DirectX para OpenGL usando o backend WineD3D nativo do Wine.',
+      flag: 'PROTON_USE_WINED3D=1',
+      whenToUse: 'Último recurso para GPUs sem Vulkan ou jogos antigos com falhas gráficas graves no DXVK.',
+      warning: 'Desempenho muito inferior ao DXVK/VKD3D-Proton em jogos modernos; use apenas em títulos clássicos ou diagnóstico.',
+    },
+    protonNoD3d11: {
+      title: 'Desativar Direct3D 11 (PROTON_NO_D3D11)',
+      whatItDoes:
+        'Oculta a d3d11.dll para forçar jogos híbridos (DX9/DX11) a usarem Direct3D 9 ou outro renderizador alternativo automaticamente.',
+      flag: 'PROTON_NO_D3D11=1',
+      whenToUse: 'Útil em jogos antigos que travam ou têm stuttering severo no caminho DX11 experimental e oferecem DX9 estável.',
     },
     noEsync: {
       title: 'Desativar Esync (Troubleshooting)',
@@ -677,17 +981,31 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
     mangohud: {
       title: 'MangoHud (mangohud)',
       whatItDoes:
-        'Ativa a sobreposição externa MangoHud para monitorar FPS, frametime, uso de CPU/GPU e temperaturas. Evite usar junto com o PROTON_HUD para não duplicar informações.',
+        'Ativa a sobreposição externa MangoHud para monitorar FPS, frametime, uso de CPU/GPU e temperaturas. Evite usar junto com PROTON_HUD ou Gamescope --mangoapp.',
       flag: 'mangohud',
-      whenToUse: 'Use quando preferir a estética/configuração personalizada do MangoHud ou fora do Proton-Salkim.',
-      warning: 'Se PROTON_HUD também estiver ligado, dois HUDs aparecerão ao mesmo tempo na tela.',
+      whenToUse: 'Use fora do Gamescope e do PROTON_HUD. Dentro do Gamescope, dê preferência à flag --mangoapp.',
+      warning: 'Evite combinar com PROTON_HUD (dois HUDs) ou com Gamescope --mangoapp.',
+    },
+    obsVkCapture: {
+      title: 'Captura OBS Vulkan (OBS_VKCAPTURE)',
+      whatItDoes:
+        'Habilita a camada obs-vkcapture no Vulkan para que o OBS Studio capture o jogo diretamente com baixo overhead no Wayland e no Gamescope.',
+      flag: 'OBS_VKCAPTURE=1',
+      whenToUse: 'Ative ao gravar ou transmitir jogos pelo plugin Game Capture (obs-vkcapture) do OBS Studio.',
     },
     dxvkFrameRate: {
-      title: 'Limitar FPS via DXVK (DXVK_FRAME_RATE)',
+      title: 'Limitar FPS via DXVK (DirectX 8 / 9 / 10 / 11)',
       whatItDoes:
-        'Limita a taxa de quadros diretamente na camada DXVK/VKD3D-Proton com excelente estabilidade de frametime. Útil para manter o FPS dentro da faixa do FreeSync/VRR.',
+        'Limita a taxa de quadros diretamente na camada DXVK para jogos DirectX 8/9/10/11 com excelente estabilidade de frametime. Para DirectX 12, use VKD3D_FRAME_RATE abaixo.',
       flag: 'DXVK_FRAME_RATE=<número> (ex: 60, 120, 144, 175)',
-      whenToUse: 'Ideal para travar o FPS ligeiramente abaixo do limite do monitor (ex: 175 em tela 180Hz) garantindo VRR estável e menor consumo.',
+      whenToUse: 'Ideal em títulos DX9/10/11 para travar o FPS ligeiramente abaixo do limite do monitor (ex: 175 em 180Hz) garantindo VRR estável.',
+    },
+    vkd3dFrameRate: {
+      title: 'Limitar FPS via VKD3D-Proton (DirectX 12)',
+      whatItDoes:
+        'Limita a taxa de quadros diretamente na camada VKD3D-Proton para jogos DirectX 12, oferecendo menor latência e frametime mais firme que limitadores internos.',
+      flag: 'VKD3D_FRAME_RATE=<número> (ex: 60, 120, 144, 175)',
+      whenToUse: 'Use em jogos DirectX 12 onde DXVK_FRAME_RATE não tem efeito, mantendo o FPS dentro da janela do FreeSync/VRR.',
     },
     unlimitedShaderCache: {
       title: 'Cache de Shaders Sem Limite de Tamanho',
@@ -727,12 +1045,26 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: '-r <valor> (ex: 60, 120, 144, 165, 180, 240)',
       whenToUse: 'Defina exatamente para a taxa máxima suportada pelo seu monitor (ex: 180 Hz) para evitar que o jogo trave em 60 Hz.',
     },
+    gamescopeUnfocusedRefreshRate: {
+      title: 'Limite de FPS sem Foco (-o)',
+      whatItDoes:
+        'Limita a taxa de quadros do jogo quando a janela do Gamescope perde o foco (ao dar Alt+Tab), reduzindo uso de GPU, ruído de ventoinhas e energia.',
+      flag: '-o <fps> (ex: 15, 30, 60)',
+      whenToUse: 'Excelente em jogos pesados para economizar recursos enquanto você alterna para o navegador ou Discord.',
+    },
     gamescopeDisplayMode: {
       title: 'Modo de Exibição (-f / -b)',
       whatItDoes:
         '-f força o Gamescope a ocupar a tela inteira de forma exclusiva; -b cria uma janela sem bordas.',
       flag: '-f (Tela Cheia) | -b (Janela sem bordas) | Nenhum',
       whenToUse: 'Prefira -f (Tela Cheia) para menor latência e VRR confiável, ou -b quando alternar janelas frequentemente com Alt+Tab.',
+    },
+    gamescopeForceWindowsFullscreen: {
+      title: 'Forçar Janelas do Jogo em Tela Cheia (--force-windows-fullscreen)',
+      whatItDoes:
+        'Força janelas internas do jogo a preencherem toda a resolução definida no Gamescope em vez de abrirem em uma janela menor centralizada.',
+      flag: '--force-windows-fullscreen',
+      whenToUse: 'Útil em jogos antigos, RPGs ou launchers que ignoram tela cheia ou ficam presos em janelas pequenas dentro do Gamescope.',
     },
     gamescopeAdaptiveSync: {
       title: 'Adaptive Sync / FreeSync / VRR (--adaptive-sync)',
@@ -755,6 +1087,13 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: '--hdr-enabled',
       whenToUse: 'Use em sessões Wayland com HDR ativo no KDE Plasma/GNOME para jogos que suportam HDR nativo ou DXVK HDR.',
     },
+    gamescopeHdrItmEnable: {
+      title: 'Inverse Tone Mapping / Auto-HDR (--hdr-itm-enable)',
+      whatItDoes:
+        'Ativa o mapeamento tonal inverso no Gamescope para expandir jogos SDR dinamicamente para um container HDR.',
+      flag: '--hdr-itm-enable',
+      whenToUse: 'Use junto com --hdr-enabled em jogos sem HDR nativo para realçar brilho e contraste em monitores HDR.',
+    },
     gamescopeFilter: {
       title: 'Upscaling Integrado do Gamescope (-F)',
       whatItDoes:
@@ -762,12 +1101,42 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: '-F <linear | nearest | fsr | nis>',
       whenToUse: 'Use fsr ou nis para upscaling mais nítido de resoluções menores, nearest para pixel art e linear para downsampling suave.',
     },
+    gamescopeSharpness: {
+      title: 'Nitidez do Filtro FSR / NIS (--sharpness)',
+      whatItDoes:
+        'Ajusta o nível de nitidez aplicado pelos filtros FSR ou NIS do Gamescope, variando de 0 (máxima nitidez) até 20 (mínima nitidez).',
+      flag: '--sharpness <0..20>',
+      whenToUse: 'Ajuste o nível de detalhe ao fazer upscaling com -F fsr ou -F nis. Valores menores (ex: 0 a 5) deixam a imagem mais nítida.',
+    },
     gamescopeForceGrabCursor: {
       title: 'Forçar Captura de Mouse (--force-grab-cursor)',
       whatItDoes:
         'Impede que o cursor do mouse escape para outro monitor durante jogos em primeira ou terceira pessoa.',
       flag: '--force-grab-cursor',
       whenToUse: 'Essencial em setups com dois ou mais monitores caso o mouse saia da janela do jogo ao girar a câmera.',
+    },
+    gamescopeExposeWayland: {
+      title: 'Expor Socket Wayland (--expose-wayland)',
+      whatItDoes:
+        'Expõe um socket Wayland (xdg-shell) dentro do Gamescope para clientes Wayland nativos e o driver Wayland do Proton se conectarem sem XWayland.',
+      flag: '--expose-wayland',
+      whenToUse: 'Use ao combinar Gamescope com Wayland nativo no Proton (PROTON_ENABLE_WAYLAND=1) ou jogos Linux nativos em Wayland.',
+    },
+    gamescopeMangoApp: {
+      title: 'Overlay MangoApp Integrado (--mangoapp)',
+      whatItDoes:
+        'Renderiza o MangoHud diretamente como camada interna de composição do Gamescope em vez de injetar pelo wrapper externo mangohud.',
+      flag: '--mangoapp',
+      whenToUse: 'Forma recomendada e mais estável de usar MangoHud dentro do Gamescope.',
+      warning: 'Não combine --mangoapp com o wrapper externo mangohud ou com PROTON_HUD ao mesmo tempo.',
+    },
+    gamescopeRt: {
+      title: 'Prioridade Real-Time (--rt)',
+      whatItDoes:
+        'Solicita prioridade de agendamento em tempo real na CPU para a thread do compositor Gamescope, reduzindo engasgos sob carga pesada.',
+      flag: '--rt',
+      whenToUse: 'Útil se tarefas em segundo plano causarem micro-stuttering dentro do Gamescope.',
+      warning: 'Requer RTKit ou limites rtprio configurados no sistema Linux; caso contrário o Gamescope emite aviso de permissão e ignora.',
     },
 
     // Extras
