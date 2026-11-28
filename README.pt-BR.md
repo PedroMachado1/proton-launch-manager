@@ -11,6 +11,20 @@ Montar variáveis `PROTON_*`, `gamemoderun`, `mangohud` e flags do `gamescope` n
 - **Ajuda `?` integrada e preview ao vivo**: cada controle explica exatamente o que a variável faz, quando usar e alertas de conflito/Anti-Cheat, além de cópia rápida e edição manual do comando.
 - **Inglês por padrão com opção em Português (`pt-BR`)**: troque o idioma na hora pela barra lateral do modal ou pelo painel do plugin no Millennium.
 
+## Capturas de tela
+
+![Botão Launch injetado na barra de ações da Steam com indicador verde ativo](docs/screenshots/steam-action-bar.jpg)
+
+*Botão **Launch** integrado à barra de ações do jogo na Steam — o ponto verde indica opções gerenciadas ativas.*
+
+![Aba Proton Salkim no modal do Launch Manager com preview do comando ao vivo](docs/screenshots/modal-proton-salkim.png)
+
+*Modal principal com escopos `Global / Custom / Disabled`, ajuda `?`, seletor `EN / PT` e preview do comando em tempo real.*
+
+| Gamescope | Performance |
+| :---: | :---: |
+| ![Aba Gamescope com resoluções interna/saída e limite de 180Hz](docs/screenshots/modal-gamescope.png) | ![Aba Performance com GameMode, MangoHud, captura OBS, cache de shaders e limitador de FPS](docs/screenshots/modal-performance.png) |
+
 ## Como funciona
 
 O plugin executa uma interface React dentro da Steam Desktop junto a um backend leve em LuaJIT para persistência dos perfis:

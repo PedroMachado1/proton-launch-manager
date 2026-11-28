@@ -11,6 +11,20 @@ Setting up `PROTON_*` variables, `gamemoderun`, `mangohud`, and `gamescope` flag
 - **Built-in `?` help & live preview**: every control includes a quick explanation of what the flag does, when to use it, and conflict/anti-cheat warnings, plus one-click copy and manual command editing.
 - **English by default with Portuguese (`pt-BR`) toggle**: switch languages on the fly from the modal sidebar or the Millennium plugin panel.
 
+## Screenshots
+
+![Launch button injected into Steam's game action bar with an active green indicator](docs/screenshots/steam-action-bar.jpg)
+
+*The **Launch** button in Steam's game action bar — the green dot indicates active managed options for the game.*
+
+![Proton Salkim tab in the Launch Manager modal with live command preview](docs/screenshots/modal-proton-salkim.png)
+
+*Main modal with `Global / Custom / Disabled` scopes, inline `?` help, `EN / PT` language switch, and live command preview.*
+
+| Gamescope | Performance |
+| :---: | :---: |
+| ![Gamescope tab with internal/output resolution presets and 180Hz limit](docs/screenshots/modal-gamescope.png) | ![Performance tab with GameMode, MangoHud, OBS capture, shader cache, and FPS limiter](docs/screenshots/modal-performance.png) |
+
 ## How it works
 
 The plugin runs a React frontend inside Steam's desktop UI paired with a small LuaJIT backend for profile storage:
