@@ -5,6 +5,7 @@ import {
   countActiveOptionsBySection,
   hasAnyActiveOption,
   hasDllOverridePreset,
+  sumSectionCounts,
   toggleDllOverridePreset,
 } from '../frontend/domain/commandBuilder';
 import { createDefaultLaunchOptions } from '../frontend/domain/types';
@@ -167,7 +168,26 @@ test('gera novas opções da Seção B (NVIDIA, RDNA 3, XeSS, HDR, WOW64, WINEDL
   );
 
   const counts = countActiveOptionsBySection(opts);
-  assert.equal(counts.proton, 14);
+  assert.equal(counts.proton, 13);
+  assert.equal(counts.mods, 1);
+  assert.equal(sumSectionCounts(counts), 14);
+});
+
+test('countActiveOptionsBySection conta wineDllOverrides na seção mods e reflete em sumSectionCounts/hasAnyActiveOption', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.wineDllOverrides = '   ';
+
+  let counts = countActiveOptionsBySection(opts);
+  assert.equal(counts.mods, 0);
+  assert.equal(sumSectionCounts(counts), 0);
+  assert.equal(hasAnyActiveOption(opts), false);
+
+  opts.wineDllOverrides = 'dinput8=n,b;dxgi=n,b';
+  counts = countActiveOptionsBySection(opts);
+  assert.equal(counts.mods, 1);
+  assert.equal(counts.proton, 0);
+  assert.equal(sumSectionCounts(counts), 1);
+  assert.equal(hasAnyActiveOption(opts), true);
 });
 
 test('helpers hasDllOverridePreset e toggleDllOverridePreset manipulam presets sem destruir overrides customizados', () => {

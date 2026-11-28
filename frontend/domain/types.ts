@@ -12,7 +12,7 @@ export type GamescopeDisplayMode = '' | 'fullscreen' | 'borderless';
 
 export type GamescopeUpscaleFilter = '' | 'linear' | 'nearest' | 'fsr' | 'nis';
 
-export type OptionSectionId = 'salkim' | 'proton' | 'performance' | 'gamescope';
+export type OptionSectionId = 'salkim' | 'proton' | 'performance' | 'gamescope' | 'mods';
 
 export interface LaunchOptionsConfig {
   // Seção A: Proton Wineland (Salkim)

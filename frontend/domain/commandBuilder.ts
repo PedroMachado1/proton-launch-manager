@@ -287,7 +287,6 @@ export function countActiveOptionsBySection(
   if (options.useNtsync) proton++;
   if (options.protonUseWow64) proton++;
   if (options.protonLocalShaderCache) proton++;
-  if (sanitizeSingleLine(options.wineDllOverrides)) proton++;
   if (options.protonUseWined3d) proton++;
   if (options.protonNoD3d11) proton++;
   if (options.noEsync) proton++;
@@ -305,17 +304,18 @@ export function countActiveOptionsBySection(
   let gamescope = 0;
   if (options.gamescopeEnabled) gamescope++;
 
-  return { salkim, proton, performance, gamescope };
+  let mods = 0;
+  if (sanitizeSingleLine(options.wineDllOverrides)) mods++;
+
+  return { salkim, proton, performance, gamescope, mods };
+}
+
+export function sumSectionCounts(counts: Record<OptionSectionId, number>): number {
+  return counts.salkim + counts.proton + counts.performance + counts.gamescope + counts.mods;
 }
 
 export function hasAnyActiveOption(options: LaunchOptionsConfig): boolean {
-  const counts = countActiveOptionsBySection(options);
-  return (
-    counts.salkim > 0 ||
-    counts.proton > 0 ||
-    counts.performance > 0 ||
-    counts.gamescope > 0
-  );
+  return sumSectionCounts(countActiveOptionsBySection(options)) > 0;
 }
 
 export function resetOptionsPreservingDefaults(): LaunchOptionsConfig {

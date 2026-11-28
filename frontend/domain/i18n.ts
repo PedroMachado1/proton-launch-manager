@@ -81,7 +81,6 @@ export interface UiStrings {
       waylandAudio: string;
       upscalersGpu: string;
       waylandHdrSync: string;
-      modsOverrides: string;
       featuresCompat: string;
       diagnostics: string;
       wrappersCapture: string;
@@ -284,7 +283,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         waylandAudio: 'Wayland & Audio',
         upscalersGpu: 'Upscalers & GPU Features',
         waylandHdrSync: 'Wayland, HDR & Sync',
-        modsOverrides: 'Mods & DLL Overrides',
         featuresCompat: 'Features & Compatibility',
         diagnostics: 'Diagnostics & Troubleshooting',
         wrappersCapture: 'Wrappers, Capture & Cache',
@@ -529,7 +527,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         waylandAudio: 'Wayland & Áudio',
         upscalersGpu: 'Upscalers & Recursos de GPU',
         waylandHdrSync: 'Wayland, HDR & Sincronização',
-        modsOverrides: 'Mods & Overrides de DLL',
         featuresCompat: 'Recursos & Compatibilidade',
         diagnostics: 'Diagnóstico & Troubleshooting',
         wrappersCapture: 'Wrappers, Captura & Cache',

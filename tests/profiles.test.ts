@@ -77,6 +77,14 @@ test('isAppIndicatorActive reflete estado global, custom e disabled corretamente
 
   store.apps['555'].options.protonRadv = true;
   assert.equal(isAppIndicatorActive(store, 555), true);
+
+  store.apps['777'] = {
+    mode: 'custom',
+    options: createDefaultLaunchOptions(),
+    extraArgs: '',
+  };
+  store.apps['777'].options.wineDllOverrides = 'dinput8=n,b';
+  assert.equal(isAppIndicatorActive(store, 777), true);
 });
 
 test('normalizeProfilesStore trata apps vazio serializado como array pelo Lua cjson e define en como padrão', () => {
@@ -134,7 +142,12 @@ test('todas as entradas do catálogo de ajuda ? possuem explicação completa em
       assert.ok(entry.whenToUse.trim().length > 10, `Missing whenToUse in ${lang}.${key}`);
     }
 
-    assert.equal(SECTIONS_META_BY_LANG[lang].length, 4);
+    assert.equal(SECTIONS_META_BY_LANG[lang].length, 5);
+    const modsSection = SECTIONS_META_BY_LANG[lang].find((sec) => sec.id === 'mods');
+    assert.ok(modsSection, `Missing mods section in ${lang}`);
+    assert.ok(modsSection.title.trim().length > 0);
+    assert.ok(modsSection.shortTitle.trim().length > 0);
+    assert.ok(modsSection.subtitle.trim().length > 0);
     const ui = getUiStrings(lang);
     assert.ok(ui.modal.footer.saveSteam.trim().length > 0);
     assert.ok(ui.settingsPanel.openGlobalEditor.trim().length > 0);

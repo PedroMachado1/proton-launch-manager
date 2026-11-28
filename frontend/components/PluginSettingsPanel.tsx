@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { buildLaunchCommand, countActiveOptionsBySection } from '../domain/commandBuilder';
+import {
+  buildLaunchCommand,
+  countActiveOptionsBySection,
+  sumSectionCounts,
+} from '../domain/commandBuilder';
 import { getUiStrings } from '../domain/i18n';
 import { getGlobalBoundAppIds, normalizeLanguage, resolveEffectiveCommandForApp } from '../domain/profiles';
 import { createDefaultProfilesStore, type ProfilesStore, type UiLanguage } from '../domain/types';
@@ -43,7 +47,7 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
 
   const strings = getUiStrings(language).settingsPanel;
   const counts = countActiveOptionsBySection(store.global);
-  const totalGlobalActive = counts.salkim + counts.proton + counts.performance + counts.gamescope;
+  const totalGlobalActive = sumSectionCounts(counts);
   const globalApps = getGlobalBoundAppIds(store);
   const customAppsCount = Object.values(store.apps).filter((a) => a.mode === 'custom').length;
   const disabledAppsCount = Object.values(store.apps).filter((a) => a.mode === 'disabled').length;

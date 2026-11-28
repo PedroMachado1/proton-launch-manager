@@ -21,6 +21,7 @@ import {
   countActiveOptionsBySection,
   hasDllOverridePreset,
   resetOptionsPreservingDefaults,
+  sumSectionCounts,
   toggleDllOverridePreset,
 } from '../domain/commandBuilder';
 import { parseLaunchCommand } from '../domain/commandParser';
@@ -265,11 +266,7 @@ export function LaunchManagerModal({
     () => countActiveOptionsBySection(activeOptions),
     [activeOptions],
   );
-  const totalActiveCount =
-    sectionCounts.salkim +
-    sectionCounts.proton +
-    sectionCounts.performance +
-    sectionCounts.gamescope;
+  const totalActiveCount = sumSectionCounts(sectionCounts);
   const hasExtras = Boolean(
     extraArgs.trim() || customPrefixArgs.trim() || customGamescopeArgs.trim(),
   );
@@ -336,12 +333,7 @@ export function LaunchManagerModal({
   const handleModeChange = (nextMode: AppProfileMode) => {
     setAppMode(nextMode);
     if (nextMode === 'custom' && appMode === 'global') {
-      const hasAnyCustom = countActiveOptionsBySection(appOptions);
-      const totalCustom =
-        hasAnyCustom.salkim +
-        hasAnyCustom.proton +
-        hasAnyCustom.performance +
-        hasAnyCustom.gamescope;
+      const totalCustom = sumSectionCounts(countActiveOptionsBySection(appOptions));
       if (totalCustom === 0) {
         setAppOptions({ ...draftGlobal });
       }
@@ -1145,47 +1137,6 @@ export function LaunchManagerModal({
                         }
                       />
 
-                      <OptionGroupTitle title={m.groups.modsOverrides} />
-                      <OptionTextRow
-                        title={m.options.wineDllOverrides.title}
-                        flagHint={m.options.wineDllOverrides.flagHint}
-                        helpKey="wineDllOverrides"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        value={activeOptions.wineDllOverrides}
-                        placeholder={m.options.wineDllOverrides.placeholder}
-                        onChange={(val) => updateActiveOptions({ wineDllOverrides: val })}
-                        extraContent={
-                          <div className="plm-chip-row">
-                            {DLL_OVERRIDE_PRESETS.map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                className="plm-chip-btn"
-                                data-active={
-                                  hasDllOverridePreset(activeOptions.wineDllOverrides, preset)
-                                    ? 'true'
-                                    : 'false'
-                                }
-                                disabled={controlsReadOnly}
-                                onClick={() =>
-                                  updateActiveOptions({
-                                    wineDllOverrides: toggleDllOverridePreset(
-                                      activeOptions.wineDllOverrides,
-                                      preset,
-                                    ),
-                                  })
-                                }
-                              >
-                                {preset}
-                              </button>
-                            ))}
-                          </div>
-                        }
-                      />
-
                       <OptionGroupTitle title={m.groups.diagnostics} />
                       <OptionToggleRow
                         title={m.options.protonUseWined3d}
@@ -1598,6 +1549,48 @@ export function LaunchManagerModal({
                         </>
                       )}
                     </>
+                  )}
+
+                  {activeTab === 'mods' && (
+                    <OptionTextRow
+                      title={m.options.wineDllOverrides.title}
+                      flagHint={m.options.wineDllOverrides.flagHint}
+                      helpKey="wineDllOverrides"
+                      activeHelpKey={activeHelpKey}
+                      onToggleHelp={setActiveHelpKey}
+                      disabled={controlsReadOnly}
+                      lang={language}
+                      value={activeOptions.wineDllOverrides}
+                      placeholder={m.options.wineDllOverrides.placeholder}
+                      onChange={(val) => updateActiveOptions({ wineDllOverrides: val })}
+                      extraContent={
+                        <div className="plm-chip-row">
+                          {DLL_OVERRIDE_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              className="plm-chip-btn"
+                              data-active={
+                                hasDllOverridePreset(activeOptions.wineDllOverrides, preset)
+                                  ? 'true'
+                                  : 'false'
+                              }
+                              disabled={controlsReadOnly}
+                              onClick={() =>
+                                updateActiveOptions({
+                                  wineDllOverrides: toggleDllOverridePreset(
+                                    activeOptions.wineDllOverrides,
+                                    preset,
+                                  ),
+                                })
+                              }
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      }
+                    />
                   )}
 
                   {activeTab === 'extras' && !isGlobalView && (

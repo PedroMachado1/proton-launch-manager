@@ -46,7 +46,7 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'proton',
       title: 'Official Proton / GE-Proton & Compatibility',
       shortTitle: 'GE-Proton / General',
-      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, Wine DLL overrides, and compatibility fallbacks.',
+      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, local shader cache, and compatibility fallbacks.',
     },
     {
       id: 'performance',
@@ -60,6 +60,12 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       shortTitle: 'Gamescope',
       subtitle: 'Internal/output resolution, Hz & unfocused FPS caps, VRR, low latency, HDR/ITM, sharpness, Wayland, and MangoApp.',
     },
+    {
+      id: 'mods',
+      title: 'Mods & DLL Overrides',
+      shortTitle: 'Mods & DLLs',
+      subtitle: 'Wine DLL overrides (WINEDLLOVERRIDES) for mod loaders, ReShade, SpecialK, and community fixes.',
+    },
   ],
   'pt-BR': [
     {
@@ -72,7 +78,7 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'proton',
       title: 'Proton Oficial / GE-Proton & Compatibilidade Geral',
       shortTitle: 'GE-Proton / Geral',
-      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, overrides de DLL para mods e fallbacks.',
+      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, cache local de shaders e fallbacks de compatibilidade.',
     },
     {
       id: 'performance',
@@ -85,6 +91,12 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       title: 'Gamescope (Micro-compositor Valve)',
       shortTitle: 'Gamescope',
       subtitle: 'Resolução interna/saída, limites de Hz e sem foco, VRR, baixa latência, HDR/ITM, nitidez, Wayland e MangoApp.',
+    },
+    {
+      id: 'mods',
+      title: 'Mods & Overrides de DLL',
+      shortTitle: 'Mods & DLLs',
+      subtitle: 'Overrides de DLL do Wine (WINEDLLOVERRIDES) para mod loaders, ReShade, SpecialK e correções da comunidade.',
     },
   ],
 };
