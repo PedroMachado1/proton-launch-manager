@@ -1,0 +1,76 @@
+import { definePlugin } from '@steambrew/client';
+import { LaunchManagerModal } from './components/LaunchManagerModal';
+import { PluginSettingsPanel } from './components/PluginSettingsPanel';
+import { loadProfilesStore } from './services/profileStorage';
+import { startActionBarInjector, type ActionBarInjectorHandle } from './steam/actionBarInjector';
+import { openLaunchModal } from './steam/modalHost';
+
+function PluginIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="18"
+      height="18"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="12" r="2" />
+      <circle cx="18" cy="17" r="2" />
+    </svg>
+  );
+}
+
+export default definePlugin(() => {
+  const openForApp = (appId: number, sourceWindow: Window) => {
+    openLaunchModal(
+      <LaunchManagerModal appId={appId} initialView="app" parentWindow={sourceWindow} />,
+      {
+        title: 'Proton & Gamescope Launch Manager',
+        width: 940,
+        height: 760,
+        parentWindow: sourceWindow,
+      },
+    );
+  };
+
+  const openGlobalEditor = () => {
+    openLaunchModal(<LaunchManagerModal initialView="global" />, {
+      title: 'Proton & Gamescope Launch Manager — Perfil Global',
+      width: 940,
+      height: 760,
+    });
+  };
+
+  let injector: ActionBarInjectorHandle = {
+    refreshAll: () => {},
+    stop: () => {},
+  };
+
+  try {
+    injector = startActionBarInjector(openForApp);
+  } catch (err) {
+    console.warn('[ProtonLaunchManager] Falha ao iniciar injetor da barra de ações:', err);
+  }
+
+  loadProfilesStore()
+    .then(() => {
+      injector.refreshAll();
+    })
+    .catch((err) => {
+      console.warn('[ProtonLaunchManager] Falha ao carregar perfis na inicialização:', err);
+    });
+
+  return {
+    title: 'Proton & Gamescope Launch Manager',
+    icon: <PluginIcon />,
+    content: <PluginSettingsPanel onOpenGlobalEditor={openGlobalEditor} />,
+    onDismount() {
+      injector.stop();
+    },
+  };
+});

@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildLaunchCommand,
+  countActiveOptionsBySection,
+  hasAnyActiveOption,
+} from '../frontend/domain/commandBuilder';
+import { createDefaultLaunchOptions } from '../frontend/domain/types';
+
+test('gera exatamente o caso de uso real da Seção 5.2', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonUpscalerUpgrade = true;
+  opts.protonHudLevel = '3';
+  opts.gamemode = true;
+  opts.gamescopeEnabled = true;
+  opts.gamescopeInternalWidth = '2560';
+  opts.gamescopeInternalHeight = '1440';
+  opts.gamescopeOutputWidth = '1920';
+  opts.gamescopeOutputHeight = '1080';
+  opts.gamescopeRefreshRate = '180';
+  opts.gamescopeDisplayMode = 'fullscreen';
+  opts.gamescopeAdaptiveSync = true;
+  opts.gamescopeImmediateFlips = true;
+
+  const actual = buildLaunchCommand(opts);
+  const expected =
+    'PROTON_UPSCALER_UPGRADE=1 PROTON_HUD=3 gamemoderun gamescope -w 2560 -h 1440 -W 1920 -H 1080 -r 180 -f --adaptive-sync --immediate-flips -- %command%';
+
+  assert.equal(actual, expected);
+});
+
+test('gera todas as opções da Seção A (Proton Wineland / Salkim)', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonUpscalerUpgrade = true;
+  opts.protonUpscalerInfo = true;
+  opts.protonRadv = true;
+  opts.protonHudLevel = '4';
+  opts.protonHudHide = true;
+  opts.protonHudGraphs = true;
+  opts.protonUseOptiscaler = 'nightly';
+  opts.protonDxvkLowLatency = true;
+  opts.waylandPrimaryMonitor = 'DP-1';
+  opts.disableWayland = true;
+  opts.disablePipewire = true;
+
+  const cmd = buildLaunchCommand(opts);
+  assert.equal(
+    cmd,
+    'PROTON_UPSCALER_UPGRADE=1 PROTON_UPSCALER_INFO=1 PROTON_RADV=1 PROTON_HUD=4,hide,fps.graph,latency.queue.graph,latency.display.graph PROTON_USE_OPTISCALER=nightly PROTON_DXVK_LOWLATENCY=1 WAYLANDDRV_PRIMARY_MONITOR=DP-1 PROTON_ENABLE_WAYLAND=0 PROTON_USE_PIPEWIRE=0 %command%',
+  );
+});
+
+test('não emite PROTON_HUD se apenas hide/graphs estiverem marcados sem nível', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonHudLevel = '';
+  opts.protonHudHide = true;
+  opts.protonHudGraphs = true;
+
+  assert.equal(buildLaunchCommand(opts), '');
+  assert.equal(hasAnyActiveOption(opts), false);
+});
+
+test('gera todas as opções da Seção B (GE-Proton / Oficial)', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonFsr4Upgrade = true;
+  opts.protonMlfgUpgrade = true;
+  opts.enableWayland = true;
+  opts.enableHdr = true;
+  opts.useNtsync = true;
+  opts.noEsync = true;
+  opts.noFsync = true;
+  opts.protonLog = true;
+
+  const cmd = buildLaunchCommand(opts);
+  assert.equal(
+    cmd,
+    'PROTON_ENABLE_WAYLAND=1 PROTON_FSR4_UPGRADE=1 PROTON_MLFG_UPGRADE=1 PROTON_ENABLE_HDR=1 PROTON_USE_NTSYNC=1 PROTON_NO_ESYNC=1 PROTON_NO_FSYNC=1 PROTON_LOG=1 %command%',
+  );
+});
+
+test('gera opções da Seção C (Performance e Wrappers) respeitando ordem', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.gamemode = true;
+  opts.mangohud = true;
+  opts.dxvkFrameRate = '175';
+  opts.unlimitedShaderCache = true;
+
+  const cmd = buildLaunchCommand(opts, {
+    customPrefixArgs: 'OBS_VKCAPTURE=1',
+    extraArgs: '-dx12 +fps_max 0',
+  });
+
+  assert.equal(
+    cmd,
+    'DXVK_FRAME_RATE=175 __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 MESA_SHADER_CACHE_MAX_SIZE=12G OBS_VKCAPTURE=1 gamemoderun mangohud %command% -dx12 +fps_max 0',
+  );
+});
+
+test('gera todas as flags do Gamescope e ignora-as quando gamescopeEnabled=false', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.gamescopeEnabled = true;
+  opts.gamescopeInternalWidth = '1920';
+  opts.gamescopeInternalHeight = '1080';
+  opts.gamescopeOutputWidth = '3840';
+  opts.gamescopeOutputHeight = '2160';
+  opts.gamescopeRefreshRate = '144';
+  opts.gamescopeDisplayMode = 'borderless';
+  opts.gamescopeAdaptiveSync = true;
+  opts.gamescopeImmediateFlips = true;
+  opts.gamescopeHdrEnabled = true;
+  opts.gamescopeFilter = 'fsr';
+  opts.gamescopeForceGrabCursor = true;
+
+  assert.equal(
+    buildLaunchCommand(opts, { extraArgs: '-fullscreen' }),
+    'gamescope -w 1920 -h 1080 -W 3840 -H 2160 -r 144 -b --adaptive-sync --immediate-flips --hdr-enabled -F fsr --force-grab-cursor -- %command% -fullscreen',
+  );
+
+  opts.gamescopeEnabled = false;
+  assert.equal(buildLaunchCommand(opts, { extraArgs: '-fullscreen' }), '-fullscreen');
+});
+
+test('casos de borda: vazio, apenas extraArgs, prioridade disableWayland e sanitização', () => {
+  const opts = createDefaultLaunchOptions();
+  assert.equal(buildLaunchCommand(opts), '');
+  assert.equal(buildLaunchCommand(opts, { extraArgs: '  -dx11  ' }), '-dx11');
+
+  opts.enableWayland = true;
+  opts.disableWayland = true;
+  opts.waylandPrimaryMonitor = 'DP 1\nHDMI';
+  opts.dxvkFrameRate = '0';
+
+  const cmd = buildLaunchCommand(opts);
+  assert.equal(cmd, 'WAYLANDDRV_PRIMARY_MONITOR="DP 1 HDMI" PROTON_ENABLE_WAYLAND=0 %command%');
+
+  const counts = countActiveOptionsBySection(opts);
+  assert.equal(counts.salkim, 2);
+  assert.equal(counts.performance, 0);
+});

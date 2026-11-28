@@ -1,0 +1,9 @@
+{
+  "$schema": "https://raw.githubusercontent.com/SteamClientHomebrew/Millennium/main/src/system/plugin-schema.json",
+  "name": "proton-launch-manager",
+  "common_name": "Proton & Gamescope Launch Manager",
+  "description": "Gerenciador visual de argumentos de inicialização (Launch Options) para Proton (Wineland/Salkim, GE-Proton, Oficial) e Gamescope.",
+  "version": "1.0.0",
+  "useBackend": true,
+  "backendType": "lua"
+}

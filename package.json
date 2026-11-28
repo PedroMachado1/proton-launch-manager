@@ -1,0 +1,24 @@
+{
+  "name": "proton-launch-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gerenciador visual de argumentos de inicialização (Launch Options) para Proton (Wineland/Salkim, GE-Proton, Oficial) e Gamescope no cliente desktop Steam via Millennium.",
+  "scripts": {
+    "build": "millennium-ttc --build prod",
+    "build:dev": "millennium-ttc --build dev",
+    "check": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "install:plugin": "bash scripts/install-fedora.sh"
+  },
+  "dependencies": {
+    "@steambrew/client": "^5.8.5"
+  },
+  "devDependencies": {
+    "@steambrew/ttc": "^3.3.7",
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.1.1",
+    "@types/react-dom": "^19.1.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}
