@@ -2,6 +2,5 @@ node_modules/
 .millennium/
 size-on-disk/
 *.zip
-!proton-launch-manager-v*.zip
 *.log
 .DS_Store
