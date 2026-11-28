@@ -3,6 +3,8 @@ export const SIDEBAR_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  overflow-x: hidden;
 }
 
 .plm-side-head {
@@ -93,7 +95,8 @@ export const MODAL_STYLES = `
   padding: 0 !important;
   margin: 0 !important;
   max-width: none !important;
-  width: auto !important;
+  width: 100% !important;
+  height: 100% !important;
   overflow: hidden !important;
 }
 
@@ -101,17 +104,21 @@ export const MODAL_STYLES = `
   padding: 0 !important;
   margin: 0 !important;
   max-width: none !important;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 .plm-modal-fallback {
   background: #1c2028;
+  width: 100%;
+  height: 100%;
 }
 
 .plm-modal-root {
-  width: min(880px, 92vw);
-  max-width: 880px;
-  height: min(680px, 86vh);
-  max-height: 86vh;
+  width: 100%;
+  min-width: min(860px, 94vw);
+  height: 100%;
+  min-height: min(620px, 86vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -232,7 +239,7 @@ export const MODAL_STYLES = `
 }
 
 .plm-nav {
-  width: 204px;
+  width: 212px;
   flex-shrink: 0;
   background: #15181f;
   border-right: 1px solid rgba(255, 255, 255, 0.07);
@@ -241,6 +248,7 @@ export const MODAL_STYLES = `
   justify-content: space-between;
   padding: 10px 8px;
   gap: 8px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -248,10 +256,13 @@ export const MODAL_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
+  min-width: 0;
 }
 
 .plm-nav-item {
   width: 100% !important;
+  max-width: 100% !important;
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
@@ -269,6 +280,7 @@ export const MODAL_STYLES = `
   font-weight: 500 !important;
   text-align: left !important;
   line-height: 1.25 !important;
+  overflow: hidden;
 }
 
 .plm-nav-item:hover {
@@ -320,10 +332,13 @@ export const MODAL_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 2px;
+  width: 100%;
+  min-width: 0;
 }
 
 .plm-nav-action {
   width: 100% !important;
+  max-width: 100% !important;
   min-width: 0 !important;
   height: auto !important;
   min-height: 0 !important;
@@ -337,6 +352,9 @@ export const MODAL_STYLES = `
   font-weight: 500 !important;
   text-align: left !important;
   line-height: 1.25 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plm-nav-action:hover:not(:disabled) {
@@ -548,6 +566,8 @@ export const MODAL_STYLES = `
 .plm-modal-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 14px 20px 18px 20px;
   display: flex;
@@ -636,6 +656,10 @@ export const MODAL_STYLES = `
 .plm-row-below {
   padding-bottom: 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.plm-row-below--slider {
+  padding: 4px 12px 10px 12px;
 }
 
 .plm-label-row {
@@ -766,16 +790,38 @@ export const MODAL_STYLES = `
   border-radius: 3px;
 }
 
+.plm-text-control {
+  width: 100%;
+  min-width: 0;
+}
+
+.plm-text-control div,
+.plm-text-control input {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+
 .plm-res-row {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
 .plm-res-preset {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+}
+
+.plm-res-preset div,
+.plm-res-preset button {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
 }
 
 .plm-res-sep {
@@ -787,6 +833,16 @@ export const MODAL_STYLES = `
 .plm-res-num {
   width: 84px;
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.plm-res-num div,
+.plm-res-num input {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  text-align: center;
 }
 
 .plm-empty-hint {

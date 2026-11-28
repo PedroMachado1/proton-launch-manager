@@ -266,13 +266,15 @@ export function OptionTextRow({
         bottomSeparator={hasBelow ? 'none' : 'standard'}
         highlightOnFocus
       >
-        <TextField
-          value={value}
-          disabled={disabled}
-          mustBeNumeric={mustBeNumeric}
-          tooltip={placeholder}
-          onChange={(e) => onChange(e.target.value)}
-        />
+        <div className="plm-text-control">
+          <TextField
+            value={value}
+            disabled={disabled}
+            mustBeNumeric={mustBeNumeric}
+            tooltip={placeholder}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
       </Field>
 
       {extraContent}
@@ -327,7 +329,7 @@ export function OptionFpsSliderRow({
         onChange={(val) => onChange(val <= 0 ? '' : String(val))}
       />
 
-      <Focusable className="plm-inline-row plm-row-below" flow-children="horizontal">
+      <Focusable className="plm-inline-row plm-inline-row--spread plm-row-below plm-row-below--slider" flow-children="horizontal">
         <Focusable className="plm-chip-row" flow-children="horizontal">
           <DialogButton
             className="plm-chip-btn"
@@ -599,7 +601,7 @@ export function OptionSharpnessRow({
         }}
       />
 
-      <Focusable className="plm-inline-row plm-row-below" flow-children="horizontal">
+      <Focusable className="plm-inline-row plm-inline-row--spread plm-row-below plm-row-below--slider" flow-children="horizontal">
         <Focusable className="plm-chip-row" flow-children="horizontal">
           <DialogButton
             className="plm-chip-btn"

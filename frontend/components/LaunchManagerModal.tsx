@@ -1674,12 +1674,14 @@ export function LaunchManagerModal({
                   </DialogButton>
                 </Focusable>
               </div>
-              <TextField
-                value={manualPreviewText}
-                bShowClearAction
-                tooltip={m.footer.manualPlaceholder}
-                onChange={(e) => setManualPreviewText(e.target.value)}
-              />
+              <div className="plm-text-control">
+                <TextField
+                  value={manualPreviewText}
+                  bShowClearAction
+                  tooltip={m.footer.manualPlaceholder}
+                  onChange={(e) => setManualPreviewText(e.target.value)}
+                />
+              </div>
             </>
           )}
 
