@@ -23,7 +23,6 @@ import {
 } from '../domain/types';
 import {
   getCachedStore,
-  getProfilesFilePath,
   loadProfilesStore,
   saveProfilesStore,
 } from '../services/profileStorage';
@@ -33,11 +32,12 @@ import {
   getSteamLaunchOptions,
   setSteamLaunchOptions,
 } from '../services/steamApps';
-import { HelpButton, HelpCard, useHelpPopoverState } from './HelpButton';
+import { useHelpPopoverState } from './HelpButton';
 import {
   NativeButton,
   OptionDropdownRow,
   OptionFpsSliderRow,
+  OptionGroupTitle,
   OptionRefreshRateRow,
   OptionResolutionRow,
   OptionTextRow,
@@ -52,10 +52,15 @@ export interface LaunchManagerModalProps {
   closeModal?: () => void;
 }
 
+type ModalTabId = OptionSectionId | 'extras';
+
 interface StatusBanner {
   type: 'info' | 'warn' | 'success' | 'error';
   text: string;
 }
+
+const HAS_NATIVE_MODAL_ROOT =
+  typeof ModalRoot === 'function' || (ModalRoot !== null && typeof ModalRoot === 'object');
 
 function ModalFrame({
   closeModal,
@@ -64,8 +69,7 @@ function ModalFrame({
   closeModal?: () => void;
   children: ReactNode;
 }) {
-  const hasNativeModalRoot = typeof ModalRoot === 'function' || (ModalRoot && typeof ModalRoot === 'object');
-  if (hasNativeModalRoot) {
+  if (HAS_NATIVE_MODAL_ROOT) {
     return (
       <ModalRoot
         onCancel={closeModal}
@@ -87,10 +91,11 @@ export function LaunchManagerModal({
   closeModal,
 }: LaunchManagerModalProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [viewContext, setViewContext] = useState<'app' | 'global'>(
     appId ? initialView : 'global',
   );
-  const [activeTab, setActiveTab] = useState<OptionSectionId>('salkim');
+  const [activeTab, setActiveTab] = useState<ModalTabId>('salkim');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
 
@@ -105,15 +110,23 @@ export function LaunchManagerModal({
   const [extraArgs, setExtraArgs] = useState<string>('');
   const [customPrefixArgs, setCustomPrefixArgs] = useState<string>('');
   const [customGamescopeArgs, setCustomGamescopeArgs] = useState<string>('');
-  const [showAdvancedPreserved, setShowAdvancedPreserved] = useState<boolean>(false);
 
   const [manualPreviewEdit, setManualPreviewEdit] = useState<boolean>(false);
   const [manualPreviewText, setManualPreviewText] = useState<string>('');
+  const [copied, setCopied] = useState<boolean>(false);
 
   const [banner, setBanner] = useState<StatusBanner | null>(null);
   const { activeHelpKey, setActiveHelpKey, closeHelp } = useHelpPopoverState();
 
   const gameName = useMemo(() => (appId ? getAppDisplayName(appId) : 'Perfil Global'), [appId]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,9 +151,6 @@ export function LaunchManagerModal({
           setExtraArgs(existingApp.extraArgs);
           setCustomPrefixArgs(existingApp.customPrefixArgs ?? '');
           setCustomGamescopeArgs(existingApp.customGamescopeArgs ?? '');
-          if (existingApp.customPrefixArgs || existingApp.customGamescopeArgs) {
-            setShowAdvancedPreserved(true);
-          }
         } else if (steamCurrentCmd.trim().length > 0) {
           const parsed = parseLaunchCommand(steamCurrentCmd);
           if (parsed.hasManagedFlags) {
@@ -149,12 +159,9 @@ export function LaunchManagerModal({
             setExtraArgs(parsed.extraArgs);
             setCustomPrefixArgs(parsed.customPrefixArgs);
             setCustomGamescopeArgs(parsed.customGamescopeArgs);
-            if (parsed.customPrefixArgs || parsed.customGamescopeArgs) {
-              setShowAdvancedPreserved(true);
-            }
             setBanner({
               type: 'info',
-              text: 'Launch Options existentes na Steam foram importadas automaticamente para este jogo, preservando argumentos extras.',
+              text: 'Opções existentes da Steam importadas automaticamente, preservando argumentos extras.',
             });
           } else {
             setAppMode('global');
@@ -165,7 +172,7 @@ export function LaunchManagerModal({
             if (parsed.extraArgs) {
               setBanner({
                 type: 'info',
-                text: `Argumentos manuais existentes preservados (${parsed.extraArgs}). O jogo herdará o Perfil Global ao salvar.`,
+                text: `Argumentos manuais preservados (${parsed.extraArgs}). Herdará o Perfil Global ao salvar.`,
               });
             }
           }
@@ -197,6 +204,13 @@ export function LaunchManagerModal({
   }, [appId]);
 
   const isGlobalView = viewContext === 'global' || !appId;
+
+  useEffect(() => {
+    if (isGlobalView && activeTab === 'extras') {
+      setActiveTab('salkim');
+    }
+  }, [isGlobalView, activeTab]);
+
   const activeOptions = isGlobalView
     ? draftGlobal
     : appMode === 'custom'
@@ -207,6 +221,14 @@ export function LaunchManagerModal({
   const sectionCounts = useMemo(
     () => countActiveOptionsBySection(activeOptions),
     [activeOptions],
+  );
+  const totalActiveCount =
+    sectionCounts.salkim +
+    sectionCounts.proton +
+    sectionCounts.performance +
+    sectionCounts.gamescope;
+  const hasExtras = Boolean(
+    extraArgs.trim() || customPrefixArgs.trim() || customGamescopeArgs.trim(),
   );
 
   const generatedPreview = useMemo(() => {
@@ -291,9 +313,6 @@ export function LaunchManagerModal({
     setExtraArgs(parsed.extraArgs);
     setCustomPrefixArgs(parsed.customPrefixArgs);
     setCustomGamescopeArgs(parsed.customGamescopeArgs);
-    if (parsed.customPrefixArgs || parsed.customGamescopeArgs) {
-      setShowAdvancedPreserved(true);
-    }
     setBanner({
       type: 'info',
       text: raw.trim()
@@ -316,7 +335,7 @@ export function LaunchManagerModal({
     setManualPreviewEdit(false);
     setBanner({
       type: 'info',
-      text: 'Texto do preview analisado e aplicado nos controles visuais.',
+      text: 'Comando analisado e sincronizado nos controles visuais.',
     });
   };
 
@@ -355,7 +374,7 @@ export function LaunchManagerModal({
           type: persistRes.warning ? 'warn' : 'success',
           text: persistRes.warning
             ? `Aplicado na Steam para ${gameName}! Aviso de disco: ${persistRes.warning}`
-            : `Launch Options aplicadas na Steam para ${gameName} e salvas em ${persistRes.path}.`,
+            : `Launch Options aplicadas na Steam para ${gameName}.`,
         });
       } else {
         const persistRes = await saveProfilesStore(nextStore);
@@ -364,7 +383,7 @@ export function LaunchManagerModal({
           type: persistRes.warning ? 'warn' : 'success',
           text: persistRes.warning
             ? `Perfil Global atualizado em cache local (${persistRes.warning}).`
-            : `Perfil Global salvo com sucesso em ${persistRes.path}.`,
+            : 'Perfil Global salvo com sucesso.',
         });
       }
     } catch (err) {
@@ -412,8 +431,8 @@ export function LaunchManagerModal({
           type: persistRes.warning ? 'warn' : 'success',
           text:
             boundIds.length === 0
-              ? 'Perfil Global salvo! Nenhum jogo está registrado ainda no modo Padrão Global.'
-              : `Perfil Global salvo e sincronizado na Steam para ${appliedCount} jogo(s) no modo Padrão Global.`,
+              ? 'Perfil Global salvo! Nenhum jogo está registrado ainda no modo Global.'
+              : `Perfil Global salvo e sincronizado na Steam para ${appliedCount} jogo(s).`,
         });
       }
     } catch (err) {
@@ -430,11 +449,21 @@ export function LaunchManagerModal({
     const targetWin = rootRef.current?.ownerDocument?.defaultView ?? parentWindow ?? window;
     const textToCopy = manualPreviewEdit ? manualPreviewText : generatedPreview;
     const ok = await copyToClipboard(textToCopy, targetWin);
-    setBanner(
-      ok
-        ? { type: 'success', text: 'Comando copiado para a área de transferência.' }
-        : { type: 'error', text: 'Não foi possível copiar automaticamente para a área de transferência.' },
-    );
+    if (ok) {
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1600);
+    } else {
+      setBanner({
+        type: 'error',
+        text: 'Não foi possível copiar automaticamente para a área de transferência.',
+      });
+    }
   };
 
   const handleReset = () => {
@@ -442,18 +471,31 @@ export function LaunchManagerModal({
     setManualPreviewEdit(false);
     if (isGlobalView) {
       setDraftGlobal(empty);
-      setBanner({ type: 'info', text: 'Opções do Perfil Global resetadas (clique em Salvar para confirmar).' });
+      setBanner({
+        type: 'info',
+        text: 'Opções do Perfil Global resetadas (clique em Salvar para confirmar).',
+      });
     } else {
       setAppOptions(empty);
       setCustomPrefixArgs('');
       setCustomGamescopeArgs('');
-      setBanner({ type: 'info', text: 'Opções deste jogo resetadas (clique em Salvar e Aplicar para confirmar).' });
+      setBanner({
+        type: 'info',
+        text: 'Opções deste jogo resetadas (clique em Salvar e Aplicar para confirmar).',
+      });
     }
   };
 
   const hudConflict = Boolean(activeOptions.protonHudLevel && activeOptions.mangohud);
   const globalBoundCount = getGlobalBoundAppIds(store).length;
-  const activeSectionMeta = SECTIONS_META.find((s) => s.id === activeTab) ?? SECTIONS_META[0];
+  const activeSectionMeta = SECTIONS_META.find((s) => s.id === activeTab);
+  const previewValue = manualPreviewEdit ? manualPreviewText : generatedPreview;
+
+  const hasBanners = Boolean(
+    (!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
+      hudConflict ||
+      banner,
+  );
 
   return (
     <ModalFrame closeModal={closeModal}>
@@ -462,680 +504,761 @@ export function LaunchManagerModal({
 
         <header className="plm-modal-header">
           <div className="plm-header-title-wrap">
-            <span className="plm-header-kicker">Proton & Gamescope Launch Manager</span>
             <h2 className="plm-header-title">
-              {isGlobalView
-                ? 'Configuração Global (Padrão para Jogos)'
-                : `${gameName} (AppID ${appId})`}
+              {isGlobalView ? 'Perfil Global (Padrão)' : gameName}
             </h2>
+            {!isGlobalView && appId && <span className="plm-appid-pill">AppID {appId}</span>}
           </div>
 
           <div className="plm-header-actions">
-            {appId && (
-              <NativeButton
-                subtle
-                onClick={() => {
-                  closeHelp();
-                  setManualPreviewEdit(false);
-                  setViewContext(isGlobalView ? 'app' : 'global');
-                }}
-              >
-                {isGlobalView ? 'Voltar para o Jogo' : 'Editar Perfil Global'}
-              </NativeButton>
+            {!loading && !isGlobalView && appId && (
+              <div className="plm-segmented" role="radiogroup" aria-label="Modo de operação">
+                <button
+                  type="button"
+                  className="plm-seg-btn"
+                  data-active={appMode === 'global' ? 'true' : 'false'}
+                  onClick={() => handleModeChange('global')}
+                >
+                  Global
+                </button>
+                <button
+                  type="button"
+                  className="plm-seg-btn"
+                  data-active={appMode === 'custom' ? 'true' : 'false'}
+                  onClick={() => handleModeChange('custom')}
+                >
+                  Personalizado
+                </button>
+                <button
+                  type="button"
+                  className="plm-seg-btn"
+                  data-variant="danger"
+                  data-active={appMode === 'disabled' ? 'true' : 'false'}
+                  onClick={() => handleModeChange('disabled')}
+                >
+                  Desativado
+                </button>
+              </div>
             )}
-            {!isGlobalView && appId && (
-              <NativeButton subtle onClick={handleReimportFromSteam} disabled={loading || saving}>
-                Reimportar da Steam
-              </NativeButton>
+
+            {!loading && isGlobalView && (
+              <span className="plm-appid-pill">
+                {globalBoundCount === 1
+                  ? '1 jogo vinculado'
+                  : `${globalBoundCount} jogos vinculados`}
+              </span>
             )}
           </div>
         </header>
 
-        <div className="plm-modal-topbar">
-          {!loading && !isGlobalView && appId && (
-            <div className="plm-scope-card">
-              <div className="plm-scope-row">
-                <span className="plm-scope-label">Modo de Operação</span>
-                <div className="plm-segmented" role="radiogroup" aria-label="Modo de operação">
+        <div className="plm-modal-body">
+          <aside className="plm-nav" aria-label="Categorias de opções">
+            <div className="plm-nav-list" role="tablist" aria-orientation="vertical">
+              {SECTIONS_META.map((sec) => {
+                const count = sectionCounts[sec.id];
+                const isActive = activeTab === sec.id;
+                return (
                   <button
+                    key={sec.id}
                     type="button"
-                    className="plm-seg-btn"
-                    data-active={appMode === 'global' ? 'true' : 'false'}
-                    onClick={() => handleModeChange('global')}
+                    role="tab"
+                    aria-selected={isActive}
+                    className="plm-nav-item"
+                    data-active={isActive ? 'true' : 'false'}
+                    onClick={() => {
+                      closeHelp();
+                      setActiveTab(sec.id);
+                    }}
                   >
-                    Padrão Global
+                    <span className="plm-nav-item-label">{sec.shortTitle}</span>
+                    {count > 0 && <span className="plm-nav-badge">{count}</span>}
                   </button>
-                  <button
-                    type="button"
-                    className="plm-seg-btn"
-                    data-active={appMode === 'custom' ? 'true' : 'false'}
-                    onClick={() => handleModeChange('custom')}
-                  >
-                    Personalizado para este Jogo
-                  </button>
-                  <button
-                    type="button"
-                    className="plm-seg-btn"
-                    data-variant="danger"
-                    data-active={appMode === 'disabled' ? 'true' : 'false'}
-                    onClick={() => handleModeChange('disabled')}
-                  >
-                    Desativado para este Jogo
-                  </button>
-                </div>
-              </div>
-
-              {appMode === 'global' && (
-                <div className="plm-banner plm-banner--info">
-                  <span>
-                    Herdando o <strong>Perfil Global</strong>. Controles bloqueados para não afetar outros jogos.
-                  </span>
-                  <div className="plm-btn-group">
-                    <NativeButton subtle onClick={handleCloneGlobalIntoCustom}>
-                      Clonar e Personalizar
-                    </NativeButton>
-                    <NativeButton subtle onClick={() => setViewContext('global')}>
-                      Editar Global
-                    </NativeButton>
-                  </div>
-                </div>
-              )}
-
-              {appMode === 'disabled' && (
-                <div className="plm-banner plm-banner--warn">
-                  <span>
-                    Modo Desativado: ao salvar, limpa flags injetadas mantendo apenas os Argumentos Extras do Jogo.
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {!loading && isGlobalView && (
-            <div className="plm-scope-card">
-              <div className="plm-scope-row">
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="plm-scope-label">Sincronização Global</div>
-                  <div className="plm-scope-sub">
-                    {globalBoundCount} jogo(s) no modo Padrão Global • {getProfilesFilePath()}
-                  </div>
-                </div>
-                <NativeButton
-                  primary
-                  disabled={saving}
-                  onClick={handleApplyGlobalToAllConfigured}
-                >
-                  Aplicar Perfil Global a todos os jogos configurados
-                </NativeButton>
-              </div>
-            </div>
-          )}
-
-          {hudConflict && (
-            <div className="plm-banner plm-banner--warn">
-              <span>
-                Aviso: <strong>PROTON_HUD</strong> e <strong>MangoHud</strong> estão ambos ativos e podem exibir dois overlays na tela.
-              </span>
-            </div>
-          )}
-
-          {banner && (
-            <div className={`plm-banner plm-banner--${banner.type}`}>
-              <span>{banner.text}</span>
-            </div>
-          )}
-
-          <div className="plm-tabs" role="tablist">
-            {SECTIONS_META.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === sec.id}
-                className="plm-tab-btn"
-                data-active={activeTab === sec.id ? 'true' : 'false'}
-                onClick={() => {
-                  closeHelp();
-                  setActiveTab(sec.id);
-                }}
-              >
-                <span>{sec.shortTitle}</span>
-                <span className="plm-tab-count">{sectionCounts[sec.id]}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="plm-modal-scroll">
-          {loading ? (
-            <div className="plm-banner plm-banner--info">
-              Carregando perfis e opções atuais da Steam...
-            </div>
-          ) : (
-            <>
-              <p className="plm-section-subtitle">
-                <strong>{activeSectionMeta.title}:</strong> {activeSectionMeta.subtitle}
-              </p>
-
-              {activeTab === 'salkim' && (
-                <>
-                  <OptionToggleRow
-                    title="1. Upgrade Automático de Upscalers (FSR 4 / DLSS / XeSS)"
-                    flagHint="PROTON_UPSCALER_UPGRADE=1"
-                    helpKey="protonUpscalerUpgrade"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonUpscalerUpgrade}
-                    onChange={(checked) => updateActiveOptions({ protonUpscalerUpgrade: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="2. Indicador de Diagnóstico do Upscaler na Tela"
-                    flagHint="PROTON_UPSCALER_INFO=1"
-                    helpKey="protonUpscalerInfo"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonUpscalerInfo}
-                    onChange={(checked) => updateActiveOptions({ protonUpscalerInfo: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="3. Driver Vulkan RADV Empacotado (Mesa Dev / RDNA 4)"
-                    flagHint="PROTON_RADV=1"
-                    helpKey="protonRadv"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonRadv}
-                    onChange={(checked) => updateActiveOptions({ protonRadv: checked })}
-                  />
-
-                  <OptionDropdownRow
-                    title="4. HUD Nativo do Proton Salkim (PROTON_HUD)"
-                    flagHint="PROTON_HUD=<valor>"
-                    helpKey="protonHudLevel"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    value={activeOptions.protonHudLevel}
-                    options={PROTON_HUD_OPTIONS}
-                    onChange={(val) =>
-                      updateActiveOptions({
-                        protonHudLevel: val,
-                        ...(val === '' ? { protonHudHide: false, protonHudGraphs: false } : {}),
-                      })
-                    }
-                    extraContent={
-                      <div className="plm-inline-row" style={{ justifyContent: 'space-between' }}>
-                        <label className="plm-checkbox-inline">
-                          <input
-                            type="checkbox"
-                            checked={activeOptions.protonHudHide}
-                            disabled={controlsReadOnly || !activeOptions.protonHudLevel}
-                            onChange={(e) =>
-                              updateActiveOptions({ protonHudHide: e.target.checked })
-                            }
-                          />
-                          <span>Iniciar oculto (,hide — alterne com Ctrl+Shift+O)</span>
-                        </label>
-                        <HelpButton
-                          helpKey="protonHudHide"
-                          activeKey={activeHelpKey}
-                          onToggle={setActiveHelpKey}
-                        />
-                      </div>
-                    }
-                  />
-                  <HelpCard
-                    helpKey="protonHudHide"
-                    activeKey={activeHelpKey}
-                    onClose={closeHelp}
-                  />
-
-                  <OptionToggleRow
-                    title="5. Gráficos de Frametime e Latência no HUD"
-                    flagHint=",fps.graph,latency.queue.graph,latency.display.graph"
-                    description={
-                      activeOptions.protonHudLevel
-                        ? undefined
-                        : 'Selecione um nível no PROTON_HUD acima para habilitar os gráficos.'
-                    }
-                    helpKey="protonHudGraphs"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.protonHudLevel}
-                    checked={activeOptions.protonHudGraphs}
-                    onChange={(checked) => updateActiveOptions({ protonHudGraphs: checked })}
-                  />
-
-                  <OptionDropdownRow
-                    title="6. OptiScaler Automático (Injeção de FSR 4 / Frame Gen)"
-                    flagHint="PROTON_USE_OPTISCALER=<valor>"
-                    helpKey="protonUseOptiscaler"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    value={activeOptions.protonUseOptiscaler}
-                    options={OPTISCALER_OPTIONS}
-                    onChange={(val) => updateActiveOptions({ protonUseOptiscaler: val })}
-                  />
-
-                  <OptionToggleRow
-                    title="7. Baixa Latência Estendida DXVK"
-                    flagHint="PROTON_DXVK_LOWLATENCY=1"
-                    helpKey="protonDxvkLowLatency"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonDxvkLowLatency}
-                    onChange={(checked) => updateActiveOptions({ protonDxvkLowLatency: checked })}
-                  />
-
-                  <OptionTextRow
-                    title="8. Forçar Monitor Principal no Wayland"
-                    flagHint="WAYLANDDRV_PRIMARY_MONITOR=<saída>"
-                    helpKey="waylandPrimaryMonitor"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    value={activeOptions.waylandPrimaryMonitor}
-                    placeholder="Ex: DP-1, DP-2, HDMI-A-1"
-                    onChange={(val) => updateActiveOptions({ waylandPrimaryMonitor: val })}
-                  />
-
-                  <OptionToggleRow
-                    title="9. Desativar Wayland Nativo (Voltar para XWayland)"
-                    flagHint="PROTON_ENABLE_WAYLAND=0"
-                    helpKey="disableWayland"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.disableWayland}
-                    onChange={(checked) => updateActiveOptions({ disableWayland: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="10. Desativar Áudio PipeWire Nativo"
-                    flagHint="PROTON_USE_PIPEWIRE=0"
-                    helpKey="disablePipewire"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.disablePipewire}
-                    onChange={(checked) => updateActiveOptions({ disablePipewire: checked })}
-                  />
-                </>
-              )}
-
-              {activeTab === 'proton' && (
-                <>
-                  <OptionToggleRow
-                    title="1. Upgrade FSR 4 (GE-Proton)"
-                    flagHint="PROTON_FSR4_UPGRADE=1"
-                    helpKey="protonFsr4Upgrade"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonFsr4Upgrade}
-                    onChange={(checked) => updateActiveOptions({ protonFsr4Upgrade: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="2. Upgrade Frame Generation MLFG (GE-Proton)"
-                    flagHint="PROTON_MLFG_UPGRADE=1"
-                    helpKey="protonMlfgUpgrade"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonMlfgUpgrade}
-                    onChange={(checked) => updateActiveOptions({ protonMlfgUpgrade: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="3. Ativar Wayland Nativo (GE-Proton / Experimental)"
-                    flagHint="PROTON_ENABLE_WAYLAND=1"
-                    helpKey="enableWayland"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.enableWayland}
-                    onChange={(checked) => updateActiveOptions({ enableWayland: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="4. Habilitar HDR no Wayland"
-                    flagHint="PROTON_ENABLE_HDR=1"
-                    helpKey="enableHdr"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.enableHdr}
-                    onChange={(checked) => updateActiveOptions({ enableHdr: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="5. Sincronização NTSync"
-                    flagHint="PROTON_USE_NTSYNC=1"
-                    helpKey="useNtsync"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.useNtsync}
-                    onChange={(checked) => updateActiveOptions({ useNtsync: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="6a. Desativar Esync (Troubleshooting)"
-                    flagHint="PROTON_NO_ESYNC=1"
-                    helpKey="noEsync"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.noEsync}
-                    onChange={(checked) => updateActiveOptions({ noEsync: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="6b. Desativar Fsync (Troubleshooting)"
-                    flagHint="PROTON_NO_FSYNC=1"
-                    helpKey="noFsync"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.noFsync}
-                    onChange={(checked) => updateActiveOptions({ noFsync: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="7. Gerar Log de Diagnóstico do Proton"
-                    flagHint="PROTON_LOG=1"
-                    helpKey="protonLog"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.protonLog}
-                    onChange={(checked) => updateActiveOptions({ protonLog: checked })}
-                  />
-                </>
-              )}
-
-              {activeTab === 'performance' && (
-                <>
-                  <OptionToggleRow
-                    title="1. GameMode (gamemoderun)"
-                    flagHint="gamemoderun"
-                    helpKey="gamemode"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.gamemode}
-                    onChange={(checked) => updateActiveOptions({ gamemode: checked })}
-                  />
-
-                  <OptionToggleRow
-                    title="2. MangoHud (mangohud)"
-                    flagHint="mangohud"
-                    helpKey="mangohud"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.mangohud}
-                    onChange={(checked) => updateActiveOptions({ mangohud: checked })}
-                  />
-
-                  <OptionFpsSliderRow
-                    title="3. Limitar FPS via DXVK (DXVK_FRAME_RATE)"
-                    flagHint="DXVK_FRAME_RATE=<número>"
-                    helpKey="dxvkFrameRate"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    value={activeOptions.dxvkFrameRate}
-                    onChange={(val) => updateActiveOptions({ dxvkFrameRate: val })}
-                  />
-
-                  <OptionToggleRow
-                    title="4. Cache de Shaders Sem Limite de Tamanho"
-                    flagHint="__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 MESA_SHADER_CACHE_MAX_SIZE=12G"
-                    helpKey="unlimitedShaderCache"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.unlimitedShaderCache}
-                    onChange={(checked) => updateActiveOptions({ unlimitedShaderCache: checked })}
-                  />
-                </>
-              )}
-
-              {activeTab === 'gamescope' && (
-                <>
-                  <OptionToggleRow
-                    title="1. Ativar Gamescope"
-                    flagHint="gamescope ... -- %command%"
-                    helpKey="gamescopeEnabled"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly}
-                    checked={activeOptions.gamescopeEnabled}
-                    onChange={(checked) => updateActiveOptions({ gamescopeEnabled: checked })}
-                  />
-
-                  <OptionResolutionRow
-                    title="2. Resolução Interna do Jogo (-w e -h)"
-                    flagHint="-w <largura> -h <altura>"
-                    helpKey="gamescopeInternalResolution"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    width={activeOptions.gamescopeInternalWidth}
-                    height={activeOptions.gamescopeInternalHeight}
-                    onChange={(w, h) =>
-                      updateActiveOptions({
-                        gamescopeInternalWidth: w,
-                        gamescopeInternalHeight: h,
-                      })
-                    }
-                  />
-
-                  <OptionResolutionRow
-                    title="3. Resolução de Saída / Monitor (-W e -H)"
-                    flagHint="-W <largura> -H <altura>"
-                    helpKey="gamescopeOutputResolution"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    width={activeOptions.gamescopeOutputWidth}
-                    height={activeOptions.gamescopeOutputHeight}
-                    onChange={(w, h) =>
-                      updateActiveOptions({
-                        gamescopeOutputWidth: w,
-                        gamescopeOutputHeight: h,
-                      })
-                    }
-                  />
-
-                  <OptionRefreshRateRow
-                    title="4. Taxa de Atualização / Limite de Hz (-r)"
-                    flagHint="-r <valor>"
-                    helpKey="gamescopeRefreshRate"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    value={activeOptions.gamescopeRefreshRate}
-                    onChange={(val) => updateActiveOptions({ gamescopeRefreshRate: val })}
-                  />
-
-                  <OptionDropdownRow
-                    title="5. Modo de Exibição (-f / -b)"
-                    flagHint="-f | -b"
-                    helpKey="gamescopeDisplayMode"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    value={activeOptions.gamescopeDisplayMode}
-                    options={GAMESCOPE_DISPLAY_OPTIONS}
-                    onChange={(val) => updateActiveOptions({ gamescopeDisplayMode: val })}
-                  />
-
-                  <OptionToggleRow
-                    title="6. Adaptive Sync / FreeSync / VRR (--adaptive-sync)"
-                    flagHint="--adaptive-sync"
-                    helpKey="gamescopeAdaptiveSync"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    checked={activeOptions.gamescopeAdaptiveSync}
-                    onChange={(checked) =>
-                      updateActiveOptions({ gamescopeAdaptiveSync: checked })
-                    }
-                  />
-
-                  <OptionToggleRow
-                    title="7. Immediate Flips / Baixa Latência (--immediate-flips)"
-                    flagHint="--immediate-flips"
-                    helpKey="gamescopeImmediateFlips"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    checked={activeOptions.gamescopeImmediateFlips}
-                    onChange={(checked) =>
-                      updateActiveOptions({ gamescopeImmediateFlips: checked })
-                    }
-                  />
-
-                  <OptionToggleRow
-                    title="8. HDR no Gamescope (--hdr-enabled)"
-                    flagHint="--hdr-enabled"
-                    helpKey="gamescopeHdrEnabled"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    checked={activeOptions.gamescopeHdrEnabled}
-                    onChange={(checked) =>
-                      updateActiveOptions({ gamescopeHdrEnabled: checked })
-                    }
-                  />
-
-                  <OptionDropdownRow
-                    title="9. Upscaling Integrado do Gamescope (-F)"
-                    flagHint="-F <linear|nearest|fsr|nis>"
-                    helpKey="gamescopeFilter"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    value={activeOptions.gamescopeFilter}
-                    options={GAMESCOPE_FILTER_OPTIONS}
-                    onChange={(val) => updateActiveOptions({ gamescopeFilter: val })}
-                  />
-
-                  <OptionToggleRow
-                    title="10. Forçar Captura de Mouse (--force-grab-cursor)"
-                    flagHint="--force-grab-cursor"
-                    helpKey="gamescopeForceGrabCursor"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    disabled={controlsReadOnly || !activeOptions.gamescopeEnabled}
-                    checked={activeOptions.gamescopeForceGrabCursor}
-                    onChange={(checked) =>
-                      updateActiveOptions({ gamescopeForceGrabCursor: checked })
-                    }
-                  />
-                </>
-              )}
+                );
+              })}
 
               {!isGlobalView && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
-                  <OptionTextRow
-                    title="Argumentos Extras do Jogo (após %command%)"
-                    flagHint="%command% <args>"
-                    helpKey="extraArgs"
-                    activeHelpKey={activeHelpKey}
-                    onToggleHelp={setActiveHelpKey}
-                    value={extraArgs}
-                    placeholder="Ex: -dx11 +fps_max 0 -novid"
-                    onChange={setExtraArgs}
-                    extraContent={
-                      <div className="plm-inline-row" style={{ justifyContent: 'space-between' }}>
-                        <button
-                          type="button"
-                          className="plm-chip-btn"
-                          onClick={() => setShowAdvancedPreserved((v) => !v)}
-                        >
-                          {showAdvancedPreserved
-                            ? 'Ocultar prefixos manuais preservados'
-                            : `Mostrar prefixos manuais preservados${customPrefixArgs || customGamescopeArgs ? ' (ativos)' : ''}`}
-                        </button>
-                      </div>
-                    }
-                  />
-
-                  {showAdvancedPreserved && (
-                    <OptionTextRow
-                      title="Argumentos de Prefixo Personalizados (antes do %command%)"
-                      flagHint="<prefixo manual>"
-                      helpKey="customPrefixArgs"
-                      activeHelpKey={activeHelpKey}
-                      onToggleHelp={setActiveHelpKey}
-                      disabled={appMode === 'disabled'}
-                      value={customPrefixArgs}
-                      placeholder="Ex: MANGOHUD_CONFIG=fps_limit=60 OBS_VKCAPTURE=1"
-                      onChange={setCustomPrefixArgs}
-                    />
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        <footer className="plm-modal-footer">
-          <div className="plm-preview-head">
-            <span className="plm-preview-title">
-              Pré-visualização em Tempo Real (Live Command Preview)
-            </span>
-            <div className="plm-btn-group">
-              {manualPreviewEdit && (
                 <button
                   type="button"
-                  className="plm-chip-btn"
-                  onClick={handleApplyManualPreviewToControls}
+                  role="tab"
+                  aria-selected={activeTab === 'extras'}
+                  className="plm-nav-item"
+                  data-active={activeTab === 'extras' ? 'true' : 'false'}
+                  onClick={() => {
+                    closeHelp();
+                    setActiveTab('extras');
+                  }}
                 >
-                  Sincronizar nos Controles
+                  <span className="plm-nav-item-label">Argumentos Extras</span>
+                  {hasExtras && <span className="plm-nav-dot" title="Argumentos ativos" />}
+                </button>
+              )}
+            </div>
+
+            <div className="plm-nav-footer">
+              {appId && (
+                <button
+                  type="button"
+                  className="plm-nav-action"
+                  onClick={() => {
+                    closeHelp();
+                    setManualPreviewEdit(false);
+                    setViewContext(isGlobalView ? 'app' : 'global');
+                  }}
+                >
+                  {isGlobalView ? 'Voltar para o Jogo' : 'Editar Perfil Global'}
+                </button>
+              )}
+              {!isGlobalView && appId && (
+                <button
+                  type="button"
+                  className="plm-nav-action"
+                  disabled={loading || saving}
+                  onClick={handleReimportFromSteam}
+                >
+                  Reimportar da Steam
                 </button>
               )}
               <button
                 type="button"
-                className="plm-chip-btn"
-                data-active={manualPreviewEdit ? 'true' : 'false'}
-                onClick={() => {
-                  if (!manualPreviewEdit) {
-                    setManualPreviewText(generatedPreview);
-                  }
-                  setManualPreviewEdit((v) => !v);
-                }}
+                className="plm-nav-action plm-nav-action--danger"
+                disabled={loading || saving || controlsReadOnly}
+                onClick={handleReset}
               >
-                {manualPreviewEdit ? 'Voltar para Preview Automático' : 'Editar Texto Manualmente'}
+                Resetar opções
               </button>
             </div>
-          </div>
+          </aside>
 
-          <textarea
-            className="plm-preview-textarea"
-            readOnly={!manualPreviewEdit}
-            value={manualPreviewEdit ? manualPreviewText : generatedPreview}
-            placeholder="(Nenhuma opção ativa — Launch Options da Steam ficará vazia)"
-            onChange={(e) => setManualPreviewText(e.target.value)}
-          />
+          <section className="plm-main">
+            {hasBanners && (
+              <div className="plm-banners">
+                {!loading && !isGlobalView && appMode === 'global' && (
+                  <div className="plm-banner plm-banner--info">
+                    <span className="plm-banner-text">
+                      Herdando o <strong>Perfil Global</strong> (somente leitura).
+                    </span>
+                    <div className="plm-banner-actions">
+                      <button
+                        type="button"
+                        className="plm-banner-btn"
+                        onClick={handleCloneGlobalIntoCustom}
+                      >
+                        Personalizar este jogo
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {!loading && !isGlobalView && appMode === 'disabled' && (
+                  <div className="plm-banner plm-banner--warn">
+                    <span className="plm-banner-text">
+                      Modo desativado — salva apenas Argumentos Extras do jogo.
+                    </span>
+                  </div>
+                )}
+
+                {hudConflict && (
+                  <div className="plm-banner plm-banner--warn">
+                    <span className="plm-banner-text">
+                      <strong>PROTON_HUD</strong> e <strong>MangoHud</strong> estão ambos ativos
+                      (overlays duplicados).
+                    </span>
+                  </div>
+                )}
+
+                {banner && (
+                  <div className={`plm-banner plm-banner--${banner.type}`}>
+                    <span className="plm-banner-text">{banner.text}</span>
+                    <button
+                      type="button"
+                      className="plm-banner-close"
+                      aria-label="Fechar aviso"
+                      onClick={() => setBanner(null)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="plm-modal-scroll">
+              {loading ? (
+                <div className="plm-banner plm-banner--info">
+                  Carregando perfis e opções atuais da Steam...
+                </div>
+              ) : (
+                <>
+                  <div className="plm-pane-head">
+                    <h3 className="plm-pane-title">
+                      {activeTab === 'extras'
+                        ? 'Argumentos Extras e Prefixos'
+                        : activeSectionMeta?.title}
+                    </h3>
+                    <p className="plm-pane-sub">
+                      {activeTab === 'extras'
+                        ? 'Parâmetros adicionais preservados antes ou depois de %command% para este jogo.'
+                        : activeSectionMeta?.subtitle}
+                    </p>
+                  </div>
+
+                  {activeTab === 'salkim' && (
+                    <>
+                      <OptionGroupTitle title="Upscaling & Drivers" first />
+                      <OptionToggleRow
+                        title="Upgrade Automático de Upscalers (FSR 4 / DLSS / XeSS)"
+                        flagHint="PROTON_UPSCALER_UPGRADE=1"
+                        helpKey="protonUpscalerUpgrade"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonUpscalerUpgrade}
+                        onChange={(checked) => updateActiveOptions({ protonUpscalerUpgrade: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Diagnóstico do Upscaler na Tela"
+                        flagHint="PROTON_UPSCALER_INFO=1"
+                        helpKey="protonUpscalerInfo"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonUpscalerInfo}
+                        onChange={(checked) => updateActiveOptions({ protonUpscalerInfo: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Driver Vulkan RADV Empacotado (Mesa Dev)"
+                        flagHint="PROTON_RADV=1"
+                        helpKey="protonRadv"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonRadv}
+                        onChange={(checked) => updateActiveOptions({ protonRadv: checked })}
+                      />
+
+                      <OptionDropdownRow
+                        title="OptiScaler Automático"
+                        flagHint="PROTON_USE_OPTISCALER=<valor>"
+                        helpKey="protonUseOptiscaler"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        inline
+                        value={activeOptions.protonUseOptiscaler}
+                        options={OPTISCALER_OPTIONS}
+                        onChange={(val) => updateActiveOptions({ protonUseOptiscaler: val })}
+                      />
+
+                      <OptionGroupTitle title="HUD & Latência" />
+                      <OptionDropdownRow
+                        title="HUD Nativo do Proton Salkim"
+                        flagHint="PROTON_HUD=<valor>"
+                        helpKey="protonHudLevel"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        value={activeOptions.protonHudLevel}
+                        options={PROTON_HUD_OPTIONS}
+                        onChange={(val) =>
+                          updateActiveOptions({
+                            protonHudLevel: val,
+                            ...(val === '' ? { protonHudHide: false, protonHudGraphs: false } : {}),
+                          })
+                        }
+                      />
+
+                      {activeOptions.protonHudLevel !== '' && (
+                        <>
+                          <OptionToggleRow
+                            title="Iniciar HUD oculto (Ctrl+Shift+O)"
+                            flagHint=",hide"
+                            helpKey="protonHudHide"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            sub
+                            checked={activeOptions.protonHudHide}
+                            onChange={(checked) => updateActiveOptions({ protonHudHide: checked })}
+                          />
+
+                          <OptionToggleRow
+                            title="Gráficos de frametime e latência"
+                            flagHint=",fps.graph,latency.queue.graph,latency.display.graph"
+                            helpKey="protonHudGraphs"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            sub
+                            checked={activeOptions.protonHudGraphs}
+                            onChange={(checked) => updateActiveOptions({ protonHudGraphs: checked })}
+                          />
+                        </>
+                      )}
+
+                      <OptionToggleRow
+                        title="Baixa Latência Estendida DXVK"
+                        flagHint="PROTON_DXVK_LOWLATENCY=1"
+                        helpKey="protonDxvkLowLatency"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonDxvkLowLatency}
+                        onChange={(checked) => updateActiveOptions({ protonDxvkLowLatency: checked })}
+                      />
+
+                      <OptionGroupTitle title="Wayland & Áudio" />
+                      <OptionTextRow
+                        title="Forçar Monitor Principal no Wayland"
+                        flagHint="WAYLANDDRV_PRIMARY_MONITOR=<saída>"
+                        helpKey="waylandPrimaryMonitor"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        inline
+                        value={activeOptions.waylandPrimaryMonitor}
+                        placeholder="Ex: DP-1"
+                        onChange={(val) => updateActiveOptions({ waylandPrimaryMonitor: val })}
+                      />
+
+                      <OptionToggleRow
+                        title="Desativar Wayland Nativo (XWayland)"
+                        flagHint="PROTON_ENABLE_WAYLAND=0"
+                        helpKey="disableWayland"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.disableWayland}
+                        onChange={(checked) => updateActiveOptions({ disableWayland: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Desativar Áudio PipeWire Nativo"
+                        flagHint="PROTON_USE_PIPEWIRE=0"
+                        helpKey="disablePipewire"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.disablePipewire}
+                        onChange={(checked) => updateActiveOptions({ disablePipewire: checked })}
+                      />
+                    </>
+                  )}
+
+                  {activeTab === 'proton' && (
+                    <>
+                      <OptionGroupTitle title="Recursos & Compatibilidade" first />
+                      <OptionToggleRow
+                        title="Upgrade FSR 4 (GE-Proton)"
+                        flagHint="PROTON_FSR4_UPGRADE=1"
+                        helpKey="protonFsr4Upgrade"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonFsr4Upgrade}
+                        onChange={(checked) => updateActiveOptions({ protonFsr4Upgrade: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Upgrade Frame Generation MLFG (GE-Proton)"
+                        flagHint="PROTON_MLFG_UPGRADE=1"
+                        helpKey="protonMlfgUpgrade"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonMlfgUpgrade}
+                        onChange={(checked) => updateActiveOptions({ protonMlfgUpgrade: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Ativar Wayland Nativo (GE / Experimental)"
+                        flagHint="PROTON_ENABLE_WAYLAND=1"
+                        helpKey="enableWayland"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.enableWayland}
+                        onChange={(checked) => updateActiveOptions({ enableWayland: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Habilitar HDR no Wayland"
+                        flagHint="PROTON_ENABLE_HDR=1"
+                        helpKey="enableHdr"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.enableHdr}
+                        onChange={(checked) => updateActiveOptions({ enableHdr: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Sincronização NTSync"
+                        flagHint="PROTON_USE_NTSYNC=1"
+                        helpKey="useNtsync"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.useNtsync}
+                        onChange={(checked) => updateActiveOptions({ useNtsync: checked })}
+                      />
+
+                      <OptionGroupTitle title="Diagnóstico & Troubleshooting" />
+                      <OptionToggleRow
+                        title="Desativar Esync"
+                        flagHint="PROTON_NO_ESYNC=1"
+                        helpKey="noEsync"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.noEsync}
+                        onChange={(checked) => updateActiveOptions({ noEsync: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Desativar Fsync"
+                        flagHint="PROTON_NO_FSYNC=1"
+                        helpKey="noFsync"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.noFsync}
+                        onChange={(checked) => updateActiveOptions({ noFsync: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="Gerar Log de Diagnóstico"
+                        flagHint="PROTON_LOG=1"
+                        helpKey="protonLog"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.protonLog}
+                        onChange={(checked) => updateActiveOptions({ protonLog: checked })}
+                      />
+                    </>
+                  )}
+
+                  {activeTab === 'performance' && (
+                    <>
+                      <OptionToggleRow
+                        title="GameMode"
+                        flagHint="gamemoderun"
+                        helpKey="gamemode"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.gamemode}
+                        onChange={(checked) => updateActiveOptions({ gamemode: checked })}
+                      />
+
+                      <OptionToggleRow
+                        title="MangoHud"
+                        flagHint="mangohud"
+                        helpKey="mangohud"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.mangohud}
+                        onChange={(checked) => updateActiveOptions({ mangohud: checked })}
+                      />
+
+                      <OptionFpsSliderRow
+                        title="Limitar FPS via DXVK"
+                        flagHint="DXVK_FRAME_RATE=<número>"
+                        helpKey="dxvkFrameRate"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        value={activeOptions.dxvkFrameRate}
+                        onChange={(val) => updateActiveOptions({ dxvkFrameRate: val })}
+                      />
+
+                      <OptionToggleRow
+                        title="Cache de Shaders Expandido (12 GB)"
+                        flagHint="__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 MESA_SHADER_CACHE_MAX_SIZE=12G"
+                        helpKey="unlimitedShaderCache"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.unlimitedShaderCache}
+                        onChange={(checked) => updateActiveOptions({ unlimitedShaderCache: checked })}
+                      />
+                    </>
+                  )}
+
+                  {activeTab === 'gamescope' && (
+                    <>
+                      <OptionToggleRow
+                        title="Ativar Gamescope"
+                        flagHint="gamescope ... -- %command%"
+                        helpKey="gamescopeEnabled"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={controlsReadOnly}
+                        checked={activeOptions.gamescopeEnabled}
+                        onChange={(checked) => updateActiveOptions({ gamescopeEnabled: checked })}
+                      />
+
+                      {!activeOptions.gamescopeEnabled ? (
+                        <div className="plm-empty-hint">
+                          Ative o Gamescope acima para configurar resolução interna e de saída,
+                          taxa de atualização em Hz, VRR/FreeSync, baixa latência, HDR, filtros
+                          FSR/NIS e captura de cursor.
+                        </div>
+                      ) : (
+                        <>
+                          <OptionGroupTitle title="Resolução & Tela" />
+                          <OptionResolutionRow
+                            title="Resolução Interna do Jogo"
+                            flagHint="-w <largura> -h <altura>"
+                            helpKey="gamescopeInternalResolution"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            width={activeOptions.gamescopeInternalWidth}
+                            height={activeOptions.gamescopeInternalHeight}
+                            onChange={(w, h) =>
+                              updateActiveOptions({
+                                gamescopeInternalWidth: w,
+                                gamescopeInternalHeight: h,
+                              })
+                            }
+                          />
+
+                          <OptionResolutionRow
+                            title="Resolução de Saída / Monitor"
+                            flagHint="-W <largura> -H <altura>"
+                            helpKey="gamescopeOutputResolution"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            width={activeOptions.gamescopeOutputWidth}
+                            height={activeOptions.gamescopeOutputHeight}
+                            onChange={(w, h) =>
+                              updateActiveOptions({
+                                gamescopeOutputWidth: w,
+                                gamescopeOutputHeight: h,
+                              })
+                            }
+                          />
+
+                          <OptionRefreshRateRow
+                            title="Taxa de Atualização / Limite de Hz"
+                            flagHint="-r <valor>"
+                            helpKey="gamescopeRefreshRate"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            value={activeOptions.gamescopeRefreshRate}
+                            onChange={(val) => updateActiveOptions({ gamescopeRefreshRate: val })}
+                          />
+
+                          <OptionDropdownRow
+                            title="Modo de Exibição"
+                            flagHint="-f | -b"
+                            helpKey="gamescopeDisplayMode"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            inline
+                            value={activeOptions.gamescopeDisplayMode}
+                            options={GAMESCOPE_DISPLAY_OPTIONS}
+                            onChange={(val) => updateActiveOptions({ gamescopeDisplayMode: val })}
+                          />
+
+                          <OptionDropdownRow
+                            title="Upscaling Integrado"
+                            flagHint="-F <linear|nearest|fsr|nis>"
+                            helpKey="gamescopeFilter"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            inline
+                            value={activeOptions.gamescopeFilter}
+                            options={GAMESCOPE_FILTER_OPTIONS}
+                            onChange={(val) => updateActiveOptions({ gamescopeFilter: val })}
+                          />
+
+                          <OptionGroupTitle title="Sync, HDR & Cursor" />
+                          <OptionToggleRow
+                            title="Adaptive Sync / FreeSync / VRR"
+                            flagHint="--adaptive-sync"
+                            helpKey="gamescopeAdaptiveSync"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            checked={activeOptions.gamescopeAdaptiveSync}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeAdaptiveSync: checked })
+                            }
+                          />
+
+                          <OptionToggleRow
+                            title="Immediate Flips (Baixa Latência)"
+                            flagHint="--immediate-flips"
+                            helpKey="gamescopeImmediateFlips"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            checked={activeOptions.gamescopeImmediateFlips}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeImmediateFlips: checked })
+                            }
+                          />
+
+                          <OptionToggleRow
+                            title="HDR no Gamescope"
+                            flagHint="--hdr-enabled"
+                            helpKey="gamescopeHdrEnabled"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            checked={activeOptions.gamescopeHdrEnabled}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeHdrEnabled: checked })
+                            }
+                          />
+
+                          <OptionToggleRow
+                            title="Forçar Captura de Mouse"
+                            flagHint="--force-grab-cursor"
+                            helpKey="gamescopeForceGrabCursor"
+                            activeHelpKey={activeHelpKey}
+                            onToggleHelp={setActiveHelpKey}
+                            disabled={controlsReadOnly}
+                            checked={activeOptions.gamescopeForceGrabCursor}
+                            onChange={(checked) =>
+                              updateActiveOptions({ gamescopeForceGrabCursor: checked })
+                            }
+                          />
+                        </>
+                      )}
+                    </>
+                  )}
+
+                  {activeTab === 'extras' && !isGlobalView && (
+                    <>
+                      <OptionTextRow
+                        title="Argumentos Extras do Jogo (após %command%)"
+                        flagHint="%command% <args>"
+                        helpKey="extraArgs"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        value={extraArgs}
+                        placeholder="Ex: -dx11 +fps_max 0 -novid"
+                        onChange={setExtraArgs}
+                      />
+
+                      <OptionTextRow
+                        title="Argumentos de Prefixo Personalizados (antes do %command%)"
+                        flagHint="<prefixo manual>"
+                        helpKey="customPrefixArgs"
+                        activeHelpKey={activeHelpKey}
+                        onToggleHelp={setActiveHelpKey}
+                        disabled={appMode === 'disabled'}
+                        value={customPrefixArgs}
+                        placeholder="Ex: MANGOHUD_CONFIG=fps_limit=60 OBS_VKCAPTURE=1"
+                        onChange={setCustomPrefixArgs}
+                      />
+
+                      {customGamescopeArgs.trim().length > 0 && (
+                        <div className="plm-empty-hint">
+                          Flags extras do Gamescope preservadas automaticamente:{' '}
+                          <code>{customGamescopeArgs.trim()}</code>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+
+        <footer className="plm-modal-footer">
+          {!manualPreviewEdit ? (
+            <div className="plm-cmd-bar">
+              <span className="plm-cmd-prefix">$</span>
+              <div
+                className={`plm-cmd-line ${previewValue ? '' : 'plm-cmd-line--empty'}`.trim()}
+                title={previewValue || 'Nenhuma opção ativa'}
+              >
+                {previewValue || '(nenhuma opção ativa — Launch Options ficará vazia)'}
+              </div>
+              <button
+                type="button"
+                className="plm-cmd-btn"
+                data-active={copied ? 'true' : 'false'}
+                disabled={loading}
+                onClick={handleCopyCommand}
+              >
+                {copied ? 'Copiado ✓' : 'Copiar'}
+              </button>
+              <button
+                type="button"
+                className="plm-cmd-btn"
+                disabled={loading}
+                onClick={() => {
+                  setManualPreviewText(generatedPreview);
+                  setManualPreviewEdit(true);
+                }}
+              >
+                Editar
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="plm-preview-head">
+                <span className="plm-preview-title">Edição manual do comando</span>
+                <div className="plm-btn-group">
+                  <button
+                    type="button"
+                    className="plm-cmd-btn"
+                    onClick={handleApplyManualPreviewToControls}
+                  >
+                    Aplicar nos controles
+                  </button>
+                  <button
+                    type="button"
+                    className="plm-cmd-btn"
+                    onClick={() => setManualPreviewEdit(false)}
+                  >
+                    Concluir
+                  </button>
+                </div>
+              </div>
+              <textarea
+                className="plm-preview-textarea"
+                value={manualPreviewText}
+                placeholder="(Nenhuma opção ativa — Launch Options da Steam ficará vazia)"
+                onChange={(e) => setManualPreviewText(e.target.value)}
+              />
+            </>
+          )}
 
           <div className="plm-footer-actions">
+            <span className="plm-footer-meta">
+              {!isGlobalView && appMode === 'disabled'
+                ? 'Modo desativado'
+                : totalActiveCount === 1
+                  ? '1 opção ativa'
+                  : `${totalActiveCount} opções ativas`}
+            </span>
+
             <div className="plm-btn-group">
-              <NativeButton
-                primary
-                disabled={loading || saving}
-                onClick={handleSave}
-              >
+              {isGlobalView && (
+                <NativeButton
+                  subtle
+                  disabled={loading || saving}
+                  onClick={handleApplyGlobalToAllConfigured}
+                >
+                  Sincronizar todos ({globalBoundCount})
+                </NativeButton>
+              )}
+
+              <NativeButton primary disabled={loading || saving} onClick={handleSave}>
                 {saving
                   ? 'Aplicando...'
                   : isGlobalView
@@ -1143,24 +1266,12 @@ export function LaunchManagerModal({
                     : 'Salvar e Aplicar na Steam'}
               </NativeButton>
 
-              <NativeButton disabled={loading} onClick={handleCopyCommand}>
-                Copiar Comando
-              </NativeButton>
-
-              <NativeButton
-                subtle
-                disabled={loading || saving || controlsReadOnly}
-                onClick={handleReset}
-              >
-                Resetar Opções
-              </NativeButton>
+              {!HAS_NATIVE_MODAL_ROOT && closeModal && (
+                <NativeButton subtle onClick={closeModal}>
+                  Fechar
+                </NativeButton>
+              )}
             </div>
-
-            {closeModal && (
-              <NativeButton subtle onClick={closeModal}>
-                Fechar
-              </NativeButton>
-            )}
           </div>
         </footer>
       </div>
