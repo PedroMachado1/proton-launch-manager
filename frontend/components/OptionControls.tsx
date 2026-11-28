@@ -1,4 +1,16 @@
-import type { ButtonHTMLAttributes, KeyboardEvent, ReactNode } from 'react';
+import {
+  DialogButton,
+  DialogButtonPrimary,
+  DialogControlsSectionHeader,
+  Dropdown,
+  Field,
+  Focusable,
+  SliderField,
+  TextField,
+  Toggle,
+  type DialogButtonProps,
+} from '@steambrew/client';
+import type { ReactNode } from 'react';
 import {
   DXVK_FPS_PRESETS,
   GAMESCOPE_SHARPNESS_PRESETS,
@@ -12,7 +24,7 @@ import { getUiStrings } from '../domain/i18n';
 import type { UiLanguage } from '../domain/types';
 import { HelpButton, HelpCard } from './HelpButton';
 
-interface NativeButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface NativeButtonProps extends DialogButtonProps {
   primary?: boolean;
   subtle?: boolean;
 }
@@ -24,6 +36,7 @@ export function NativeButton({
   children,
   ...props
 }: NativeButtonProps) {
+  const ButtonComp = primary ? DialogButtonPrimary : DialogButton;
   const variantClass = primary
     ? 'plm-btn--primary'
     : subtle
@@ -31,13 +44,12 @@ export function NativeButton({
       : '';
 
   return (
-    <button
-      type="button"
+    <ButtonComp
       className={`plm-btn ${variantClass} ${className}`.trim()}
       {...props}
     >
       {children}
-    </button>
+    </ButtonComp>
   );
 }
 
@@ -49,9 +61,11 @@ export function OptionGroupTitle({
   first?: boolean;
 }) {
   return (
-    <div className={`plm-group-title ${first ? 'plm-group-title--first' : ''}`.trim()}>
+    <DialogControlsSectionHeader
+      className={`plm-group-title ${first ? 'plm-group-title--first' : ''}`.trim()}
+    >
       {title}
-    </div>
+    </DialogControlsSectionHeader>
   );
 }
 
@@ -67,27 +81,32 @@ interface BaseControlProps {
   lang?: UiLanguage;
 }
 
-function ControlHeader({
+function renderControlLabel({
   title,
-  flagHint,
-  description,
   helpKey,
   activeHelpKey,
   onToggleHelp,
   lang = 'en',
-}: Pick<
-  BaseControlProps,
-  'title' | 'flagHint' | 'description' | 'helpKey' | 'activeHelpKey' | 'onToggleHelp' | 'lang'
->) {
+}: Pick<BaseControlProps, 'title' | 'helpKey' | 'activeHelpKey' | 'onToggleHelp' | 'lang'>) {
   return (
-    <div className="plm-option-info">
-      <span className="plm-label-row">
-        <span className="plm-label-title">{title}</span>
-        <HelpButton helpKey={helpKey} activeKey={activeHelpKey} onToggle={onToggleHelp} lang={lang} />
-      </span>
-      {flagHint && <span className="plm-flag-meta">{flagHint}</span>}
+    <span className="plm-label-row">
+      <span className="plm-label-title">{title}</span>
+      <HelpButton helpKey={helpKey} activeKey={activeHelpKey} onToggle={onToggleHelp} lang={lang} />
+    </span>
+  );
+}
+
+function renderControlDescription(flagHint?: string, description?: string, active = false): ReactNode {
+  if (!flagHint && !description) return undefined;
+  return (
+    <span className="plm-field-desc">
+      {flagHint && (
+        <span className={`plm-flag-meta ${active ? 'plm-flag-meta--active' : ''}`.trim()}>
+          {flagHint}
+        </span>
+      )}
       {description && <span className="plm-section-subtitle">{description}</span>}
-    </div>
+    </span>
   );
 }
 
@@ -111,19 +130,8 @@ export function OptionToggleRow({
   extraContent,
   lang = 'en',
 }: OptionToggleRowProps) {
-  const handleToggle = () => {
-    if (!disabled) {
-      onChange(!checked);
-    }
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (disabled) return;
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      onChange(!checked);
-    }
-  };
+  const helpOpen = activeHelpKey === helpKey;
+  const hasBelow = Boolean(extraContent || helpOpen);
 
   return (
     <div
@@ -131,30 +139,16 @@ export function OptionToggleRow({
       data-disabled={disabled ? 'true' : 'false'}
       data-active={checked ? 'true' : 'false'}
     >
-      <div className="plm-option-main">
-        <ControlHeader
-          title={title}
-          flagHint={flagHint}
-          description={description}
-          helpKey={helpKey}
-          activeHelpKey={activeHelpKey}
-          onToggleHelp={onToggleHelp}
-          lang={lang}
-        />
-
-        <div
-          className="plm-toggle"
-          role="switch"
-          aria-checked={checked}
-          aria-disabled={disabled}
-          aria-label={title}
-          tabIndex={disabled ? -1 : 0}
-          onClick={handleToggle}
-          onKeyDown={handleKeyDown}
-        >
-          <span className="plm-toggle-thumb" />
-        </div>
-      </div>
+      <Field
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, description, checked)}
+        disabled={disabled}
+        indentLevel={sub ? 1 : 0}
+        bottomSeparator={hasBelow ? 'none' : 'standard'}
+        highlightOnFocus
+      >
+        <Toggle value={checked} disabled={disabled} onChange={onChange} />
+      </Field>
 
       {extraContent}
       <HelpCard
@@ -189,54 +183,34 @@ export function OptionDropdownRow<T extends string>({
   extraContent,
   lang = 'en',
 }: OptionDropdownRowProps<T>) {
-  const selectEl = (
-    <select
-      className="plm-native-select"
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value as T)}
-    >
-      {options.map((opt) => (
-        <option key={opt.value} value={opt.value}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
-  );
+  const isActive = value !== '';
+  const helpOpen = activeHelpKey === helpKey;
+  const hasBelow = Boolean(extraContent || helpOpen);
+  const rgOptions = options.map((opt) => ({ data: opt.value, label: opt.label }));
 
   return (
     <div
       className="plm-option-row"
       data-disabled={disabled ? 'true' : 'false'}
-      data-active={value !== '' ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
     >
-      {inline ? (
-        <div className="plm-option-main">
-          <ControlHeader
-            title={title}
-            flagHint={flagHint}
-            description={description}
-            helpKey={helpKey}
-            activeHelpKey={activeHelpKey}
-            onToggleHelp={onToggleHelp}
-            lang={lang}
-          />
-          <div className="plm-control-inline">{selectEl}</div>
-        </div>
-      ) : (
-        <>
-          <ControlHeader
-            title={title}
-            flagHint={flagHint}
-            description={description}
-            helpKey={helpKey}
-            activeHelpKey={activeHelpKey}
-            onToggleHelp={onToggleHelp}
-            lang={lang}
-          />
-          {selectEl}
-        </>
-      )}
+      <Field
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, description, isActive)}
+        disabled={disabled}
+        childrenLayout={inline ? 'inline' : 'below'}
+        childrenContainerWidth={inline ? 'fixed' : 'max'}
+        bottomSeparator={hasBelow ? 'none' : 'standard'}
+        highlightOnFocus
+      >
+        <Dropdown
+          rgOptions={rgOptions}
+          selectedOption={value}
+          disabled={disabled}
+          onChange={(opt) => onChange(opt.data as T)}
+        />
+      </Field>
+
       {extraContent}
       <HelpCard
         helpKey={helpKey}
@@ -272,50 +246,35 @@ export function OptionTextRow({
   extraContent,
   lang = 'en',
 }: OptionTextRowProps) {
-  const inputEl = (
-    <input
-      type={mustBeNumeric ? 'number' : 'text'}
-      className="plm-native-input"
-      value={value}
-      disabled={disabled}
-      placeholder={placeholder}
-      onChange={(e) => onChange(e.target.value)}
-    />
-  );
+  const isActive = value.trim().length > 0;
+  const helpOpen = activeHelpKey === helpKey;
+  const hasBelow = Boolean(extraContent || helpOpen);
+  const combinedDesc = [description, placeholder].filter(Boolean).join(' · ') || undefined;
 
   return (
     <div
       className="plm-option-row"
       data-disabled={disabled ? 'true' : 'false'}
-      data-active={value.trim().length > 0 ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
     >
-      {inline ? (
-        <div className="plm-option-main">
-          <ControlHeader
-            title={title}
-            flagHint={flagHint}
-            description={description}
-            helpKey={helpKey}
-            activeHelpKey={activeHelpKey}
-            onToggleHelp={onToggleHelp}
-            lang={lang}
-          />
-          <div className="plm-control-inline">{inputEl}</div>
-        </div>
-      ) : (
-        <>
-          <ControlHeader
-            title={title}
-            flagHint={flagHint}
-            description={description}
-            helpKey={helpKey}
-            activeHelpKey={activeHelpKey}
-            onToggleHelp={onToggleHelp}
-            lang={lang}
-          />
-          {inputEl}
-        </>
-      )}
+      <Field
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, combinedDesc, isActive)}
+        disabled={disabled}
+        childrenLayout={inline ? 'inline' : 'below'}
+        childrenContainerWidth={inline ? 'fixed' : 'max'}
+        bottomSeparator={hasBelow ? 'none' : 'standard'}
+        highlightOnFocus
+      >
+        <TextField
+          value={value}
+          disabled={disabled}
+          mustBeNumeric={mustBeNumeric}
+          tooltip={placeholder}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </Field>
+
       {extraContent}
       <HelpCard
         helpKey={helpKey}
@@ -346,77 +305,63 @@ export function OptionFpsSliderRow({
 }: OptionFpsSliderRowProps) {
   const numericVal = /^\d+$/.test(value.trim()) ? Math.min(240, Math.max(0, Number(value))) : 0;
   const ctrl = getUiStrings(lang).controls;
+  const isActive = value.trim().length > 0;
 
   return (
     <div
       className="plm-option-row"
       data-disabled={disabled ? 'true' : 'false'}
-      data-active={value.trim().length > 0 ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
     >
-      <div className="plm-option-main">
-        <ControlHeader
-          title={title}
-          flagHint={flagHint}
-          description={description}
-          helpKey={helpKey}
-          activeHelpKey={activeHelpKey}
-          onToggleHelp={onToggleHelp}
-          lang={lang}
-        />
-        <span className="plm-range-value">
-          {value.trim() ? `${value.trim()} ${ctrl.fpsSuffix}` : ctrl.noLimit}
-        </span>
-      </div>
+      <SliderField
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, description, isActive)}
+        value={numericVal}
+        min={0}
+        max={240}
+        step={1}
+        showValue
+        valueSuffix={numericVal === 0 ? ` (${ctrl.noLimit})` : ` ${ctrl.fpsSuffix}`}
+        disabled={disabled}
+        bottomSeparator="none"
+        onChange={(val) => onChange(val <= 0 ? '' : String(val))}
+      />
 
-      <div className="plm-range-row">
-        <input
-          type="range"
-          min={0}
-          max={240}
-          step={1}
-          className="plm-range-input"
-          disabled={disabled}
-          value={numericVal}
-          onChange={(e) => {
-            const val = Number(e.target.value);
-            onChange(val <= 0 ? '' : String(val));
-          }}
-        />
-        <input
-          type="number"
-          min={0}
-          max={1000}
-          className="plm-native-input plm-res-num"
-          placeholder={ctrl.fpsPlaceholder}
-          disabled={disabled}
-          value={value}
-          onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
-        />
-      </div>
-
-      <div className="plm-chip-row">
-        <button
-          type="button"
-          className="plm-chip-btn"
-          data-active={value.trim() === '' ? 'true' : 'false'}
-          disabled={disabled}
-          onClick={() => onChange('')}
-        >
-          {ctrl.noLimit}
-        </button>
-        {DXVK_FPS_PRESETS.map((preset) => (
-          <button
-            key={preset}
-            type="button"
+      <Focusable className="plm-inline-row plm-row-below" flow-children="horizontal">
+        <Focusable className="plm-chip-row" flow-children="horizontal">
+          <DialogButton
             className="plm-chip-btn"
-            data-active={value.trim() === preset ? 'true' : 'false'}
+            data-active={value.trim() === '' ? 'true' : 'false'}
             disabled={disabled}
-            onClick={() => onChange(preset)}
+            onClick={() => onChange('')}
           >
-            {preset} {ctrl.fpsSuffix}
-          </button>
-        ))}
-      </div>
+            {ctrl.noLimit}
+          </DialogButton>
+          {DXVK_FPS_PRESETS.map((preset) => (
+            <DialogButton
+              key={preset}
+              className="plm-chip-btn"
+              data-active={value.trim() === preset ? 'true' : 'false'}
+              disabled={disabled}
+              onClick={() => onChange(preset)}
+            >
+              {preset} {ctrl.fpsSuffix}
+            </DialogButton>
+          ))}
+        </Focusable>
+        <div className="plm-res-num">
+          <TextField
+            mustBeNumeric
+            rangeMin={0}
+            rangeMax={1000}
+            disabled={disabled}
+            value={value}
+            tooltip={ctrl.fpsPlaceholder}
+            onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
+          />
+        </div>
+      </Focusable>
+
       <HelpCard
         helpKey={helpKey}
         activeKey={activeHelpKey}
@@ -448,6 +393,8 @@ export function OptionResolutionRow({
   const presetId = detectResolutionPreset(width, height);
   const presets = getResolutionPresets(lang);
   const ctrl = getUiStrings(lang).controls;
+  const isActive = Boolean(width || height);
+  const helpOpen = activeHelpKey === helpKey;
 
   const handlePresetChange = (id: string) => {
     const found = presets.find((p) => p.id === id);
@@ -465,50 +412,47 @@ export function OptionResolutionRow({
     <div
       className="plm-option-row"
       data-disabled={disabled ? 'true' : 'false'}
-      data-active={Boolean(width || height) ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
     >
-      <ControlHeader
-        title={title}
-        flagHint={flagHint}
-        helpKey={helpKey}
-        activeHelpKey={activeHelpKey}
-        onToggleHelp={onToggleHelp}
-        lang={lang}
-      />
-      <div className="plm-res-row">
-        <select
-          className="plm-native-select"
-          style={{ flex: 1, minWidth: 0 }}
-          value={presetId}
-          disabled={disabled}
-          onChange={(e) => handlePresetChange(e.target.value)}
-        >
-          {presets.map((p) => (
-            <option key={p.id || 'none'} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <input
-          type="number"
-          className="plm-native-input plm-res-num"
-          value={width}
-          disabled={disabled}
-          placeholder={ctrl.widthPlaceholder}
-          aria-label={`${title} - ${ctrl.widthPlaceholder}`}
-          onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''), height)}
-        />
-        <span className="plm-res-sep">×</span>
-        <input
-          type="number"
-          className="plm-native-input plm-res-num"
-          value={height}
-          disabled={disabled}
-          placeholder={ctrl.heightPlaceholder}
-          aria-label={`${title} - ${ctrl.heightPlaceholder}`}
-          onChange={(e) => onChange(width, e.target.value.replace(/[^\d]/g, ''))}
-        />
-      </div>
+      <Field
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, undefined, isActive)}
+        disabled={disabled}
+        childrenLayout="below"
+        childrenContainerWidth="max"
+        bottomSeparator={helpOpen ? 'none' : 'standard'}
+        highlightOnFocus
+      >
+        <Focusable className="plm-res-row" flow-children="horizontal">
+          <div className="plm-res-preset">
+            <Dropdown
+              rgOptions={presets.map((p) => ({ data: p.id, label: p.label }))}
+              selectedOption={presetId}
+              disabled={disabled}
+              onChange={(opt) => handlePresetChange(String(opt.data))}
+            />
+          </div>
+          <div className="plm-res-num">
+            <TextField
+              mustBeNumeric
+              disabled={disabled}
+              value={width}
+              tooltip={`${title} - ${ctrl.widthPlaceholder}`}
+              onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''), height)}
+            />
+          </div>
+          <span className="plm-res-sep">×</span>
+          <div className="plm-res-num">
+            <TextField
+              mustBeNumeric
+              disabled={disabled}
+              value={height}
+              tooltip={`${title} - ${ctrl.heightPlaceholder}`}
+              onChange={(e) => onChange(width, e.target.value.replace(/[^\d]/g, ''))}
+            />
+          </div>
+        </Focusable>
+      </Field>
       <HelpCard
         helpKey={helpKey}
         activeKey={activeHelpKey}
@@ -544,57 +488,58 @@ export function OptionRefreshRateRow({
   const ctrl = getUiStrings(lang).controls;
   const resolvedPlaceholder = placeholder ?? ctrl.hzPlaceholder;
   const chipSuffix = unitSuffix === 'Hz' ? 'Hz' : ` ${unitSuffix}`;
+  const isActive = value.trim().length > 0;
+  const helpOpen = activeHelpKey === helpKey;
 
   return (
     <div
       className="plm-option-row"
       data-disabled={disabled ? 'true' : 'false'}
-      data-active={value.trim().length > 0 ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
     >
-      <ControlHeader
-        title={title}
-        flagHint={flagHint}
-        helpKey={helpKey}
-        activeHelpKey={activeHelpKey}
-        onToggleHelp={onToggleHelp}
-        lang={lang}
-      />
-      <div className="plm-inline-row" style={{ justifyContent: 'space-between' }}>
-        <div className="plm-chip-row">
-          <button
-            type="button"
-            className="plm-chip-btn"
-            data-active={value.trim() === '' ? 'true' : 'false'}
-            disabled={disabled}
-            onClick={() => onChange('')}
-          >
-            {ctrl.auto}
-          </button>
-          {presets.map((preset) => (
-            <button
-              key={preset}
-              type="button"
+      <Field
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, undefined, isActive)}
+        disabled={disabled}
+        childrenLayout="below"
+        childrenContainerWidth="max"
+        bottomSeparator={helpOpen ? 'none' : 'standard'}
+        highlightOnFocus
+      >
+        <Focusable className="plm-inline-row plm-inline-row--spread" flow-children="horizontal">
+          <Focusable className="plm-chip-row" flow-children="horizontal">
+            <DialogButton
               className="plm-chip-btn"
-              data-active={value.trim() === preset ? 'true' : 'false'}
+              data-active={value.trim() === '' ? 'true' : 'false'}
               disabled={disabled}
-              onClick={() => onChange(preset)}
+              onClick={() => onChange('')}
             >
-              {preset}
-              {chipSuffix}
-            </button>
-          ))}
-        </div>
-        <input
-          type="number"
-          className="plm-native-input"
-          style={{ width: '86px', flexShrink: 0 }}
-          value={value}
-          disabled={disabled}
-          placeholder={resolvedPlaceholder}
-          aria-label={`${title} - ${resolvedPlaceholder}`}
-          onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
-        />
-      </div>
+              {ctrl.auto}
+            </DialogButton>
+            {presets.map((preset) => (
+              <DialogButton
+                key={preset}
+                className="plm-chip-btn"
+                data-active={value.trim() === preset ? 'true' : 'false'}
+                disabled={disabled}
+                onClick={() => onChange(preset)}
+              >
+                {preset}
+                {chipSuffix}
+              </DialogButton>
+            ))}
+          </Focusable>
+          <div className="plm-res-num">
+            <TextField
+              mustBeNumeric
+              disabled={disabled}
+              value={value}
+              tooltip={`${title} - ${resolvedPlaceholder}`}
+              onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, ''))}
+            />
+          </div>
+        </Focusable>
+      </Field>
       <HelpCard
         helpKey={helpKey}
         activeKey={activeHelpKey}
@@ -628,83 +573,75 @@ export function OptionSharpnessRow({
   const parsed = /^\d+$/.test(trimmed) ? Math.min(20, Math.max(0, Number(trimmed))) : null;
   const sliderVal = parsed ?? 2;
   const ctrl = getUiStrings(lang).controls;
+  const isActive = trimmed.length > 0;
 
   return (
     <div
       className={`plm-option-row ${sub ? 'plm-option-row--sub' : ''}`.trim()}
       data-disabled={disabled ? 'true' : 'false'}
-      data-active={trimmed.length > 0 ? 'true' : 'false'}
+      data-active={isActive ? 'true' : 'false'}
     >
-      <div className="plm-option-main">
-        <ControlHeader
-          title={title}
-          flagHint={flagHint}
-          description={description ?? ctrl.sharpnessRangeHint}
-          helpKey={helpKey}
-          activeHelpKey={activeHelpKey}
-          onToggleHelp={onToggleHelp}
-          lang={lang}
-        />
-        <span className="plm-range-value">{trimmed !== '' ? trimmed : ctrl.auto}</span>
-      </div>
+      <SliderField
+        label={renderControlLabel({ title, helpKey, activeHelpKey, onToggleHelp, lang })}
+        description={renderControlDescription(flagHint, description ?? ctrl.sharpnessRangeHint, isActive)}
+        value={sliderVal}
+        min={0}
+        max={20}
+        step={1}
+        showValue
+        valueSuffix={trimmed === '' ? ` (${ctrl.auto})` : ''}
+        disabled={disabled}
+        indentLevel={sub ? 1 : 0}
+        bottomSeparator="none"
+        onChange={(val) => {
+          const clamped = Math.min(20, Math.max(0, Number(val)));
+          onChange(String(clamped));
+        }}
+      />
 
-      <div className="plm-range-row">
-        <input
-          type="range"
-          min={0}
-          max={20}
-          step={1}
-          className="plm-range-input"
-          disabled={disabled}
-          value={sliderVal}
-          onChange={(e) => {
-            const val = Math.min(20, Math.max(0, Number(e.target.value)));
-            onChange(String(val));
-          }}
-        />
-        <input
-          type="number"
-          min={0}
-          max={20}
-          className="plm-native-input plm-res-num"
-          placeholder={ctrl.sharpnessPlaceholder}
-          disabled={disabled}
-          value={value}
-          onChange={(e) => {
-            const digits = e.target.value.replace(/[^\d]/g, '');
-            if (!digits) {
-              onChange('');
-              return;
-            }
-            const clamped = Math.min(20, Math.max(0, Number(digits)));
-            onChange(String(clamped));
-          }}
-        />
-      </div>
-
-      <div className="plm-chip-row">
-        <button
-          type="button"
-          className="plm-chip-btn"
-          data-active={trimmed === '' ? 'true' : 'false'}
-          disabled={disabled}
-          onClick={() => onChange('')}
-        >
-          {ctrl.auto}
-        </button>
-        {GAMESCOPE_SHARPNESS_PRESETS.map((preset) => (
-          <button
-            key={preset}
-            type="button"
+      <Focusable className="plm-inline-row plm-row-below" flow-children="horizontal">
+        <Focusable className="plm-chip-row" flow-children="horizontal">
+          <DialogButton
             className="plm-chip-btn"
-            data-active={trimmed === preset ? 'true' : 'false'}
+            data-active={trimmed === '' ? 'true' : 'false'}
             disabled={disabled}
-            onClick={() => onChange(preset)}
+            onClick={() => onChange('')}
           >
-            {preset}
-          </button>
-        ))}
-      </div>
+            {ctrl.auto}
+          </DialogButton>
+          {GAMESCOPE_SHARPNESS_PRESETS.map((preset) => (
+            <DialogButton
+              key={preset}
+              className="plm-chip-btn"
+              data-active={trimmed === preset ? 'true' : 'false'}
+              disabled={disabled}
+              onClick={() => onChange(preset)}
+            >
+              {preset}
+            </DialogButton>
+          ))}
+        </Focusable>
+        <div className="plm-res-num">
+          <TextField
+            mustBeNumeric
+            rangeMin={0}
+            rangeMax={20}
+            disabled={disabled}
+            value={value}
+            tooltip={ctrl.sharpnessPlaceholder}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/[^\d]/g, '');
+              if (!digits) {
+                onChange('');
+                return;
+              }
+              const clamped = Math.min(20, Math.max(0, Number(digits)));
+              onChange(String(clamped));
+            }}
+          />
+        </div>
+      </Focusable>
+
       <HelpCard
         helpKey={helpKey}
         activeKey={activeHelpKey}

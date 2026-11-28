@@ -1,3 +1,4 @@
+import { DialogButton, Focusable } from '@steambrew/client';
 import { useEffect, useRef, useState } from 'react';
 import { getOptionHelp, type HelpKey } from '../domain/catalog';
 import { getUiStrings } from '../domain/i18n';
@@ -17,8 +18,7 @@ export function HelpButton({ helpKey, activeKey, onToggle, lang = 'en' }: HelpBu
 
   return (
     <span className="plm-help-wrap">
-      <button
-        type="button"
+      <DialogButton
         className="plm-help-btn"
         aria-label={`${helpStrings.buttonAriaPrefix} ${entry.title}`}
         aria-expanded={isOpen}
@@ -30,7 +30,7 @@ export function HelpButton({ helpKey, activeKey, onToggle, lang = 'en' }: HelpBu
         }}
       >
         ?
-      </button>
+      </DialogButton>
     </span>
   );
 }
@@ -77,7 +77,7 @@ export function HelpCard({ helpKey, activeKey, onClose, lang = 'en' }: HelpCardP
   if (!isOpen) return null;
 
   return (
-    <div
+    <Focusable
       ref={cardRef}
       className="plm-help-popover"
       role="dialog"
@@ -85,14 +85,13 @@ export function HelpCard({ helpKey, activeKey, onClose, lang = 'en' }: HelpCardP
     >
       <div className="plm-help-popover-head">
         <span>{entry.title}</span>
-        <button
-          type="button"
+        <DialogButton
           className="plm-help-close"
           aria-label={helpStrings.closeAria}
           onClick={onClose}
         >
           ✕
-        </button>
+        </DialogButton>
       </div>
       <div>
         <strong>{helpStrings.whatItDoesLabel} </strong>
@@ -112,7 +111,7 @@ export function HelpCard({ helpKey, activeKey, onClose, lang = 'en' }: HelpCardP
           {entry.warning}
         </div>
       )}
-    </div>
+    </Focusable>
   );
 }
 

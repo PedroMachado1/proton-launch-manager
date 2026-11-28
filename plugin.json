@@ -3,7 +3,7 @@
   "name": "proton-launch-manager",
   "common_name": "Proton & Gamescope Launch Manager",
   "description": "Visual Steam Launch Options manager for Proton (Wineland/Salkim, GE-Proton, Official) and Gamescope.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "useBackend": true,
   "backendType": "lua"
 }

@@ -1,4 +1,4 @@
-import { ModalRoot } from '@steambrew/client';
+import { DialogButton, Focusable, ModalRoot, Spinner, TextField } from '@steambrew/client';
 import {
   useEffect,
   useMemo,
@@ -108,7 +108,7 @@ function ModalFrame({
       </ModalRoot>
     );
   }
-  return <div style={{ background: '#1c2028' }}>{children}</div>;
+  return <div className="plm-modal-fallback">{children}</div>;
 }
 
 export function LaunchManagerModal({
@@ -583,14 +583,13 @@ export function LaunchManagerModal({
 
         <div className="plm-modal-body">
           <aside className="plm-nav" aria-label={m.navAria}>
-            <div className="plm-nav-list" role="tablist" aria-orientation="vertical">
+            <Focusable className="plm-nav-list" flow-children="column" role="tablist" aria-orientation="vertical">
               {sectionsMeta.map((sec) => {
                 const count = sectionCounts[sec.id];
                 const isActive = activeTab === sec.id;
                 return (
-                  <button
+                  <DialogButton
                     key={sec.id}
-                    type="button"
                     role="tab"
                     aria-selected={isActive}
                     className="plm-nav-item"
@@ -602,13 +601,12 @@ export function LaunchManagerModal({
                   >
                     <span className="plm-nav-item-label">{sec.shortTitle}</span>
                     {count > 0 && <span className="plm-nav-badge">{count}</span>}
-                  </button>
+                  </DialogButton>
                 );
               })}
 
               {!isGlobalView && (
-                <button
-                  type="button"
+                <DialogButton
                   role="tab"
                   aria-selected={activeTab === 'extras'}
                   className="plm-nav-item"
@@ -620,14 +618,13 @@ export function LaunchManagerModal({
                 >
                   <span className="plm-nav-item-label">{m.extrasTabTitle}</span>
                   {hasExtras && <span className="plm-nav-dot" title={m.extrasActiveTitle} />}
-                </button>
+                </DialogButton>
               )}
-            </div>
+            </Focusable>
 
-            <div className="plm-nav-footer">
+            <Focusable className="plm-nav-footer" flow-children="column">
               {appId && (
-                <button
-                  type="button"
+                <DialogButton
                   className="plm-nav-action"
                   onClick={() => {
                     closeHelp();
@@ -636,62 +633,57 @@ export function LaunchManagerModal({
                   }}
                 >
                   {isGlobalView ? m.backToGame : m.editGlobalProfile}
-                </button>
+                </DialogButton>
               )}
               {!isGlobalView && appId && (
-                <button
-                  type="button"
+                <DialogButton
                   className="plm-nav-action"
                   disabled={loading || saving}
                   onClick={handleReimportFromSteam}
                 >
                   {m.reimportSteam}
-                </button>
+                </DialogButton>
               )}
-              <button
-                type="button"
+              <DialogButton
                 className="plm-nav-action plm-nav-action--danger"
                 disabled={loading || saving || controlsReadOnly}
                 onClick={handleReset}
               >
                 {m.resetOptions}
-              </button>
+              </DialogButton>
 
               <div className="plm-lang-row">
                 <span className="plm-lang-label">{m.languageLabel}</span>
-                <div className="plm-lang-switch" role="group" aria-label={m.languageLabel}>
-                  <button
-                    type="button"
+                <Focusable className="plm-lang-switch" flow-children="horizontal" role="group" aria-label={m.languageLabel}>
+                  <DialogButton
                     className="plm-lang-btn"
                     data-active={language === 'en' ? 'true' : 'false'}
                     onClick={() => handleLanguageChange('en')}
                   >
                     EN
-                  </button>
-                  <button
-                    type="button"
+                  </DialogButton>
+                  <DialogButton
                     className="plm-lang-btn"
                     data-active={language === 'pt-BR' ? 'true' : 'false'}
                     onClick={() => handleLanguageChange('pt-BR')}
                   >
                     PT
-                  </button>
-                </div>
+                  </DialogButton>
+                </Focusable>
               </div>
-            </div>
+            </Focusable>
           </aside>
 
           <section className="plm-main">
             {!loading && !isGlobalView && appId && (
               <div className="plm-mode-bar">
                 <span className="plm-mode-label">{m.modeLabel}</span>
-                <div className="plm-segmented" role="radiogroup" aria-label={m.modeGroupAria}>
+                <Focusable className="plm-segmented" flow-children="horizontal" role="radiogroup" aria-label={m.modeGroupAria}>
                   {MODE_ORDER.map((opt, idx) => {
                     const selected = appMode === opt.mode;
                     return (
-                      <button
+                      <DialogButton
                         key={opt.mode}
-                        type="button"
                         role="radio"
                         aria-checked={selected}
                         tabIndex={selected ? 0 : -1}
@@ -702,10 +694,10 @@ export function LaunchManagerModal({
                         onKeyDown={(e) => handleModeKeyDown(e, idx)}
                       >
                         {m.modes[opt.mode]}
-                      </button>
+                      </DialogButton>
                     );
                   })}
-                </div>
+                </Focusable>
               </div>
             )}
 
@@ -719,13 +711,12 @@ export function LaunchManagerModal({
                       {m.banners.globalInheritSuffix}
                     </span>
                     <div className="plm-banner-actions">
-                      <button
-                        type="button"
+                      <DialogButton
                         className="plm-banner-btn"
                         onClick={handleCloneGlobalIntoCustom}
                       >
                         {m.banners.customizeGameBtn}
-                      </button>
+                      </DialogButton>
                     </div>
                   </div>
                 )}
@@ -751,14 +742,13 @@ export function LaunchManagerModal({
                 {banner && (
                   <div className={`plm-banner plm-banner--${banner.type}`}>
                     <span className="plm-banner-text">{banner.text}</span>
-                    <button
-                      type="button"
+                    <DialogButton
                       className="plm-banner-close"
                       aria-label={m.closeNoticeAria}
                       onClick={() => setBanner(null)}
                     >
                       ✕
-                    </button>
+                    </DialogButton>
                   </div>
                 )}
               </div>
@@ -766,7 +756,10 @@ export function LaunchManagerModal({
 
             <div className="plm-modal-scroll">
               {loading ? (
-                <div className="plm-banner plm-banner--info">{m.loadingText}</div>
+                <div className="plm-loading-state">
+                  <Spinner className="plm-spinner" />
+                  <span>{m.loadingText}</span>
+                </div>
               ) : (
                 <>
                   <div className="plm-pane-head">
@@ -1564,11 +1557,10 @@ export function LaunchManagerModal({
                       placeholder={m.options.wineDllOverrides.placeholder}
                       onChange={(val) => updateActiveOptions({ wineDllOverrides: val })}
                       extraContent={
-                        <div className="plm-chip-row">
+                        <Focusable className="plm-chip-row plm-row-below" flow-children="horizontal">
                           {DLL_OVERRIDE_PRESETS.map((preset) => (
-                            <button
+                            <DialogButton
                               key={preset}
-                              type="button"
                               className="plm-chip-btn"
                               data-active={
                                 hasDllOverridePreset(activeOptions.wineDllOverrides, preset)
@@ -1586,9 +1578,9 @@ export function LaunchManagerModal({
                               }
                             >
                               {preset}
-                            </button>
+                            </DialogButton>
                           ))}
-                        </div>
+                        </Focusable>
                       }
                     />
                   )}
@@ -1636,7 +1628,7 @@ export function LaunchManagerModal({
 
         <footer className="plm-modal-footer">
           {!manualPreviewEdit ? (
-            <div className="plm-cmd-bar">
+            <Focusable className="plm-cmd-bar" flow-children="horizontal">
               <span className="plm-cmd-prefix">$</span>
               <div
                 className={`plm-cmd-line ${previewValue ? '' : 'plm-cmd-line--empty'}`.trim()}
@@ -1644,17 +1636,15 @@ export function LaunchManagerModal({
               >
                 {previewValue || m.footer.emptyCommandHint}
               </div>
-              <button
-                type="button"
+              <DialogButton
                 className="plm-cmd-btn"
                 data-active={copied ? 'true' : 'false'}
                 disabled={loading}
                 onClick={handleCopyCommand}
               >
                 {copied ? m.footer.copied : m.footer.copy}
-              </button>
-              <button
-                type="button"
+              </DialogButton>
+              <DialogButton
                 className="plm-cmd-btn"
                 disabled={loading}
                 onClick={() => {
@@ -1663,33 +1653,31 @@ export function LaunchManagerModal({
                 }}
               >
                 {m.footer.edit}
-              </button>
-            </div>
+              </DialogButton>
+            </Focusable>
           ) : (
             <>
               <div className="plm-preview-head">
                 <span className="plm-preview-title">{m.footer.manualTitle}</span>
-                <div className="plm-btn-group">
-                  <button
-                    type="button"
+                <Focusable className="plm-btn-group" flow-children="horizontal">
+                  <DialogButton
                     className="plm-cmd-btn"
                     onClick={handleApplyManualPreviewToControls}
                   >
                     {m.footer.applyToControls}
-                  </button>
-                  <button
-                    type="button"
+                  </DialogButton>
+                  <DialogButton
                     className="plm-cmd-btn"
                     onClick={() => setManualPreviewEdit(false)}
                   >
                     {m.footer.done}
-                  </button>
-                </div>
+                  </DialogButton>
+                </Focusable>
               </div>
-              <textarea
-                className="plm-preview-textarea"
+              <TextField
                 value={manualPreviewText}
-                placeholder={m.footer.manualPlaceholder}
+                bShowClearAction
+                tooltip={m.footer.manualPlaceholder}
                 onChange={(e) => setManualPreviewText(e.target.value)}
               />
             </>
@@ -1702,7 +1690,7 @@ export function LaunchManagerModal({
                 : m.footer.activeOptionsCount(totalActiveCount)}
             </span>
 
-            <div className="plm-btn-group">
+            <Focusable className="plm-btn-group" flow-children="horizontal">
               {isGlobalView && (
                 <NativeButton
                   subtle
@@ -1726,7 +1714,7 @@ export function LaunchManagerModal({
                   {m.footer.close}
                 </NativeButton>
               )}
-            </div>
+            </Focusable>
           </div>
         </footer>
       </div>
