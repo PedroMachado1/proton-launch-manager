@@ -1,5 +1,5 @@
 import { Dropdown, Toggle } from '@steambrew/client';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import {
   getOptionHelp,
   getResolutionPresets,
@@ -12,7 +12,7 @@ import type { UiLanguage } from '../domain/types';
 
 export interface BaseOptionRowProps {
   title: string;
-  sectionLabel: string;
+  sectionLabel?: string;
   flagHint: string;
   helpKey: HelpKey;
   lang: UiLanguage;
@@ -45,6 +45,32 @@ function OptionRowShell({
   const m = ui.modal;
   const helpEntry = getOptionHelp(lang)[helpKey];
 
+  const metaItems: ReactNode[] = [];
+  if (active) {
+    metaItems.push(
+      <span key="active" className="plm-row-active-tag">
+        {m.rowActive}
+      </span>,
+    );
+  }
+  if (sectionLabel) {
+    metaItems.push(<span key="section">{sectionLabel}</span>);
+  }
+  if (flagHint) {
+    metaItems.push(
+      <span key="flag" className={`plm-row-flag ${active ? 'plm-row-flag--active' : ''}`.trim()}>
+        {flagHint}
+      </span>,
+    );
+  }
+  if (lockedByGamescope) {
+    metaItems.push(
+      <span key="locked" className="plm-row-locked-tag">
+        {m.rowRequiresGamescope}
+      </span>,
+    );
+  }
+
   return (
     <div
       className={`plm-row ${sub ? 'plm-row--sub' : ''}`.trim()}
@@ -59,27 +85,12 @@ function OptionRowShell({
           </div>
 
           <div className="plm-row-meta">
-            {active && (
-              <>
-                <span className="plm-row-active-tag">{m.rowActive}</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            <span>{sectionLabel}</span>
-            {flagHint && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className={`plm-row-flag ${active ? 'plm-row-flag--active' : ''}`.trim()}>
-                  {flagHint}
-                </span>
-              </>
-            )}
-            {lockedByGamescope && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="plm-row-locked-tag">{m.rowRequiresGamescope}</span>
-              </>
-            )}
+            {metaItems.map((node, idx) => (
+              <Fragment key={idx}>
+                {idx > 0 && <span aria-hidden="true">·</span>}
+                {node}
+              </Fragment>
+            ))}
           </div>
 
           <div className="plm-row-desc-wrap">

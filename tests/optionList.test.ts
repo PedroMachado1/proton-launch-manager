@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { OPTION_HELP_BY_LANG, type HelpKey } from '../frontend/domain/catalog';
 import {
+  countActiveBySection,
   countActiveDescriptors,
   filterOptionDescriptors,
   OPTION_DESCRIPTORS,
@@ -341,4 +342,47 @@ test('categoria active e countActiveDescriptors detectam corretamente todos os t
     ],
   );
   assert.equal(countActiveDescriptors(options, '', '', false), 5);
+});
+
+test('countActiveBySection calcula contagens por seção compatíveis com countActiveDescriptors', () => {
+  const options = createDefaultLaunchOptions();
+  options.protonUpscalerUpgrade = true;
+  options.protonHudLevel = '2';
+  options.protonHudHide = true; // sub-opção ativa quando HUD está ativo
+  options.protonFsr4Upgrade = true;
+  options.gamemode = true;
+  options.dxvkFrameRate = '120';
+  options.gamescopeEnabled = true;
+  options.gamescopeAdaptiveSync = true;
+  options.gamescopeRefreshRate = '144';
+  options.wineDllOverrides = 'dinput8=n,b';
+
+  const appCounts = countActiveBySection(options, '-dx11', 'FOO=1', false);
+  assert.deepEqual(appCounts, {
+    salkim: 3,
+    proton: 1,
+    performance: 2,
+    gamescope: 3,
+    mods: 1,
+    extras: 2,
+  });
+  const appSum = Object.values(appCounts).reduce((sum, n) => sum + n, 0);
+  assert.equal(appSum, countActiveDescriptors(options, '-dx11', 'FOO=1', false));
+
+  const globalCounts = countActiveBySection(options, '-dx11', 'FOO=1', true);
+  assert.deepEqual(globalCounts, {
+    salkim: 3,
+    proton: 1,
+    performance: 2,
+    gamescope: 3,
+    mods: 1,
+    extras: 0,
+  });
+  const globalSum = Object.values(globalCounts).reduce((sum, n) => sum + n, 0);
+  assert.equal(globalSum, countActiveDescriptors(options, '-dx11', 'FOO=1', true));
+
+  // Quando gamescopeEnabled é false, gamescope deve zerar mesmo com sub-campos preenchidos
+  options.gamescopeEnabled = false;
+  const noGsCounts = countActiveBySection(options, '', '', false);
+  assert.equal(noGsCounts.gamescope, 0);
 });

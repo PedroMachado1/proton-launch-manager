@@ -32,6 +32,7 @@ import {
 import { parseLaunchCommand } from '../domain/commandParser';
 import { getUiStrings } from '../domain/i18n';
 import {
+  countActiveBySection,
   countActiveDescriptors,
   filterOptionDescriptors,
   type CategoryFilterId,
@@ -200,7 +201,7 @@ export function LaunchManagerModal({
   const [viewContext, setViewContext] = useState<'app' | 'global'>(
     appId ? initialView : 'global',
   );
-  const [category, setCategory] = useState<CategoryFilterId>('all');
+  const [category, setCategory] = useState<CategoryFilterId>('salkim');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -352,7 +353,7 @@ export function LaunchManagerModal({
 
   useEffect(() => {
     if (isGlobalView && category === 'extras') {
-      setCategory('all');
+      setCategory('salkim');
     }
   }, [isGlobalView, category]);
 
@@ -380,10 +381,32 @@ export function LaunchManagerModal({
     return !snapshotsEqual(currentSnapshot, baseline);
   }, [baseline, currentSnapshot]);
 
+  const sectionActiveCounts = useMemo(
+    () => countActiveBySection(activeOptions, extraArgs, customPrefixArgs, isGlobalView),
+    [activeOptions, extraArgs, customPrefixArgs, isGlobalView],
+  );
+
   const activeCount = useMemo(
     () => countActiveDescriptors(activeOptions, extraArgs, customPrefixArgs, isGlobalView),
     [activeOptions, extraArgs, customPrefixArgs, isGlobalView],
   );
+
+  const allVisibleCount = useMemo(
+    () =>
+      filterOptionDescriptors({
+        options: activeOptions,
+        extraArgs,
+        customPrefixArgs,
+        category: 'all',
+        query: '',
+        lang: language,
+        isGlobalView,
+      }).length,
+    [activeOptions, extraArgs, customPrefixArgs, language, isGlobalView],
+  );
+
+  const effectiveCategory: CategoryFilterId =
+    searchQuery.trim() && category !== 'active' ? 'all' : category;
 
   const filteredItems = useMemo(
     () =>
@@ -391,38 +414,21 @@ export function LaunchManagerModal({
         options: activeOptions,
         extraArgs,
         customPrefixArgs,
-        category,
+        category: effectiveCategory,
         query: searchQuery,
         lang: language,
         isGlobalView,
       }),
-    [activeOptions, extraArgs, customPrefixArgs, category, searchQuery, language, isGlobalView],
+    [
+      activeOptions,
+      extraArgs,
+      customPrefixArgs,
+      effectiveCategory,
+      searchQuery,
+      language,
+      isGlobalView,
+    ],
   );
-
-  const categoryOptions = useMemo(() => {
-    const countFor = (cat: CategoryFilterId) =>
-      filterOptionDescriptors({
-        options: activeOptions,
-        extraArgs,
-        customPrefixArgs,
-        category: cat,
-        query: '',
-        lang: language,
-        isGlobalView,
-      }).length;
-
-    const opts: Array<{ data: CategoryFilterId; label: string }> = [
-      { data: 'all', label: `${m.allCategories} (${countFor('all')})` },
-      { data: 'active', label: `${m.activeOnly} (${countFor('active')})` },
-    ];
-    for (const sec of sectionsMeta) {
-      opts.push({ data: sec.id, label: `${sec.shortTitle} (${countFor(sec.id)})` });
-    }
-    if (!isGlobalView) {
-      opts.push({ data: 'extras', label: `${m.extrasTabTitle} (${countFor('extras')})` });
-    }
-    return opts;
-  }, [activeOptions, extraArgs, customPrefixArgs, language, isGlobalView, m, sectionsMeta]);
 
   const modeDropdownOptions = useMemo(
     () => [
@@ -731,12 +737,14 @@ export function LaunchManagerModal({
     return sectionsMeta.find((s) => s.id === sec)?.shortTitle ?? sec;
   };
 
+  const showSectionHeadings = effectiveCategory === 'all' || effectiveCategory === 'active';
+
   const renderOptionRow = (item: FilteredOptionItem): ReactNode => {
     const { descriptor, active, lockedByGamescope } = item;
     const key = descriptor.key;
     const title = descriptor.getTitle(language);
     const flagHint = descriptor.getFlagHint(language);
-    const sectionLabel = getSectionTitle(descriptor.section);
+    const sectionLabel = showSectionHeadings ? getSectionTitle(descriptor.section) : undefined;
     const rowDisabled = controlsReadOnly || lockedByGamescope;
 
     const shared = {
@@ -1054,7 +1062,11 @@ export function LaunchManagerModal({
       banner,
   );
 
-  const showSectionHeadings = category === 'all';
+  const selectCategory = (nextCat: CategoryFilterId) => {
+    setCategory(nextCat);
+    setSearchQuery('');
+  };
+
   let lastRenderedSection: OptionDescriptorSection | null = null;
 
   return (
@@ -1096,168 +1108,270 @@ export function LaunchManagerModal({
 
         <div className="plm-header-divider" />
 
-        <div className="plm-toolbar">
-          <div className="plm-search-wrap">
-            <input
-              type="text"
-              className="plm-search-input"
-              value={searchQuery}
-              placeholder={m.searchPlaceholder}
-              aria-label={m.searchPlaceholder}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={handleSearchKeyDown}
-            />
-            {searchQuery.length > 0 && (
-              <button
-                type="button"
-                className="plm-search-clear"
-                aria-label={m.searchClearAria}
-                onClick={() => setSearchQuery('')}
-              >
-                ×
-              </button>
-            )}
-          </div>
-
-          <div className="plm-toolbar-cat" aria-label={m.categoryAria}>
-            <Dropdown
-              rgOptions={categoryOptions}
-              selectedOption={category}
-              onChange={(opt) => setCategory(opt.data as CategoryFilterId)}
-            />
-          </div>
-
-          {!isGlobalView && appId && (
-            <div className="plm-toolbar-mode" aria-label={m.modeDropdownAria}>
-              <Dropdown
-                rgOptions={modeDropdownOptions}
-                selectedOption={appMode}
-                disabled={loading || saving}
-                onChange={(opt) => handleModeChange(opt.data as AppProfileMode)}
-              />
-            </div>
-          )}
-        </div>
-
-        {hasBanners && (
-          <div className="plm-banners">
-            {!loading && !isGlobalView && appMode === 'global' && (
-              <div className="plm-banner plm-banner--info">
-                <span className="plm-banner-text">
-                  {m.banners.globalInheritPrefix}{' '}
-                  <strong>{m.banners.globalProfileStrong}</strong>{' '}
-                  {m.banners.globalInheritSuffix}
-                </span>
-                <div className="plm-banner-actions">
-                  <button
-                    type="button"
-                    className="plm-banner-btn"
-                    onClick={handleCloneGlobalIntoCustom}
-                  >
-                    {m.banners.customizeGameBtn}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {!loading && !isGlobalView && appMode === 'disabled' && (
-              <div className="plm-banner plm-banner--warn">
-                <span className="plm-banner-text">{m.banners.disabledMode}</span>
-              </div>
-            )}
-
-            {hudConflict && (
-              <div className="plm-banner plm-banner--warn">
-                <span className="plm-banner-text">{m.banners.hudConflict}</span>
-              </div>
-            )}
-
-            {mangoGamescopeConflict && (
-              <div className="plm-banner plm-banner--warn">
-                <span className="plm-banner-text">{m.banners.mangoGamescopeConflict}</span>
-              </div>
-            )}
-
-            {banner && (
-              <div className={`plm-banner plm-banner--${banner.type}`}>
-                <span className="plm-banner-text">{banner.text}</span>
-                <button
-                  type="button"
-                  className="plm-banner-close"
-                  aria-label={m.closeNoticeAria}
-                  onClick={() => setBanner(null)}
-                >
-                  ×
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="plm-list-scroll">
-          {loading ? (
-            <div className="plm-loading-state">
-              <Spinner className="plm-modal-spinner" />
-              <span>{m.loadingText}</span>
-            </div>
-          ) : (
-            <>
-              {filteredItems.map((item, idx) => {
-                const sec = item.descriptor.section;
-                const needsHeading = showSectionHeadings && sec !== lastRenderedSection;
-                lastRenderedSection = sec;
+        <div className="plm-body">
+          <aside className="plm-sidebar" aria-label={m.navAria}>
+            <div className="plm-nav-list" role="tablist" aria-orientation="vertical">
+              {sectionsMeta.map((sec) => {
+                const count = sectionActiveCounts[sec.id];
+                const isActive = effectiveCategory === sec.id;
                 return (
-                  <Fragment key={item.descriptor.key}>
-                    {needsHeading && (
-                      <div
-                        className={`plm-section-heading ${idx === 0 ? 'plm-section-heading--first' : ''}`.trim()}
-                      >
-                        {getSectionTitle(sec)}
-                      </div>
+                  <button
+                    key={sec.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className="plm-nav-item"
+                    data-active={isActive ? 'true' : 'false'}
+                    onClick={() => selectCategory(sec.id)}
+                  >
+                    <span className="plm-nav-item-label">{sec.shortTitle}</span>
+                    {count > 0 && (
+                      <span className="plm-nav-count plm-nav-count--active">{count}</span>
                     )}
-                    {renderOptionRow(item)}
-                  </Fragment>
+                  </button>
                 );
               })}
 
-              {category === 'gamescope' &&
-                !activeOptions.gamescopeEnabled &&
-                !searchQuery.trim() && (
-                  <div className="plm-empty-box">{m.gamescopeEmptyHint}</div>
-                )}
+              {!isGlobalView && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={effectiveCategory === 'extras'}
+                  className="plm-nav-item"
+                  data-active={effectiveCategory === 'extras' ? 'true' : 'false'}
+                  onClick={() => selectCategory('extras')}
+                >
+                  <span className="plm-nav-item-label">{m.extrasTabTitle}</span>
+                  {sectionActiveCounts.extras > 0 && (
+                    <span className="plm-nav-count plm-nav-count--active">
+                      {sectionActiveCounts.extras}
+                    </span>
+                  )}
+                </button>
+              )}
 
-              {(category === 'extras' || category === 'all') &&
-                !isGlobalView &&
-                customGamescopeArgs.trim().length > 0 && (
-                  <div className="plm-empty-box">
-                    <div>
-                      {m.extrasPane.preservedGamescope}{' '}
-                      <code className="plm-empty-code">{customGamescopeArgs.trim()}</code>
+              <div className="plm-nav-sep" />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveCategory === 'active'}
+                className="plm-nav-item"
+                data-active={effectiveCategory === 'active' ? 'true' : 'false'}
+                onClick={() => selectCategory('active')}
+              >
+                <span className="plm-nav-item-label">{m.activeOnly}</span>
+                <span
+                  className={`plm-nav-count ${activeCount > 0 ? 'plm-nav-count--active' : ''}`.trim()}
+                >
+                  {activeCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveCategory === 'all'}
+                className="plm-nav-item"
+                data-active={effectiveCategory === 'all' ? 'true' : 'false'}
+                onClick={() => selectCategory('all')}
+              >
+                <span className="plm-nav-item-label">{m.allCategories}</span>
+                <span className="plm-nav-count">{allVisibleCount}</span>
+              </button>
+            </div>
+
+            <div className="plm-sidebar-footer">
+              {appId && (
+                <button
+                  type="button"
+                  className="plm-nav-action"
+                  onClick={() => {
+                    setManualPreviewEdit(false);
+                    setViewContext(isGlobalView ? 'app' : 'global');
+                  }}
+                >
+                  {isGlobalView ? m.backToGame : m.editGlobalProfile}
+                </button>
+              )}
+              {!isGlobalView && appId && (
+                <button
+                  type="button"
+                  className="plm-nav-action"
+                  disabled={loading || saving}
+                  onClick={handleReimportFromSteam}
+                >
+                  {m.reimportSteam}
+                </button>
+              )}
+              <button
+                type="button"
+                className="plm-nav-action plm-nav-action--danger"
+                disabled={loading || saving || controlsReadOnly}
+                onClick={handleReset}
+              >
+                {m.resetOptions}
+              </button>
+            </div>
+          </aside>
+
+          <section className="plm-main">
+            <div className="plm-toolbar">
+              <div className="plm-search-wrap">
+                <input
+                  type="text"
+                  className="plm-search-input"
+                  value={searchQuery}
+                  placeholder={m.searchPlaceholder}
+                  aria-label={m.searchPlaceholder}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={handleSearchKeyDown}
+                />
+                {searchQuery.length > 0 && (
+                  <button
+                    type="button"
+                    className="plm-search-clear"
+                    aria-label={m.searchClearAria}
+                    onClick={() => setSearchQuery('')}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              {!isGlobalView && appId && (
+                <div className="plm-toolbar-mode" aria-label={m.modeDropdownAria}>
+                  <Dropdown
+                    rgOptions={modeDropdownOptions}
+                    selectedOption={appMode}
+                    disabled={loading || saving}
+                    onChange={(opt) => handleModeChange(opt.data as AppProfileMode)}
+                  />
+                </div>
+              )}
+            </div>
+
+            {hasBanners && (
+              <div className="plm-banners">
+                {!loading && !isGlobalView && appMode === 'global' && (
+                  <div className="plm-banner plm-banner--info">
+                    <span className="plm-banner-text">
+                      {m.banners.globalInheritPrefix}{' '}
+                      <strong>{m.banners.globalProfileStrong}</strong>{' '}
+                      {m.banners.globalInheritSuffix}
+                    </span>
+                    <div className="plm-banner-actions">
+                      <button
+                        type="button"
+                        className="plm-banner-btn"
+                        onClick={handleCloneGlobalIntoCustom}
+                      >
+                        {m.banners.customizeGameBtn}
+                      </button>
                     </div>
                   </div>
                 )}
 
-              {filteredItems.length === 0 && (
-                <div className="plm-empty-box">
-                  <span>
-                    {searchQuery.trim()
-                      ? m.emptySearchTitle(searchQuery.trim())
-                      : m.emptyActiveTitle}
-                  </span>
-                  <button
-                    type="button"
-                    className="plm-preset-btn"
-                    onClick={() => {
-                      setCategory('all');
-                      setSearchQuery('');
-                    }}
-                  >
-                    {m.clearFiltersBtn}
-                  </button>
+                {!loading && !isGlobalView && appMode === 'disabled' && (
+                  <div className="plm-banner plm-banner--warn">
+                    <span className="plm-banner-text">{m.banners.disabledMode}</span>
+                  </div>
+                )}
+
+                {hudConflict && (
+                  <div className="plm-banner plm-banner--warn">
+                    <span className="plm-banner-text">{m.banners.hudConflict}</span>
+                  </div>
+                )}
+
+                {mangoGamescopeConflict && (
+                  <div className="plm-banner plm-banner--warn">
+                    <span className="plm-banner-text">{m.banners.mangoGamescopeConflict}</span>
+                  </div>
+                )}
+
+                {banner && (
+                  <div className={`plm-banner plm-banner--${banner.type}`}>
+                    <span className="plm-banner-text">{banner.text}</span>
+                    <button
+                      type="button"
+                      className="plm-banner-close"
+                      aria-label={m.closeNoticeAria}
+                      onClick={() => setBanner(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="plm-list-scroll">
+              {loading ? (
+                <div className="plm-loading-state">
+                  <Spinner className="plm-modal-spinner" />
+                  <span>{m.loadingText}</span>
                 </div>
+              ) : (
+                <>
+                  {filteredItems.map((item, idx) => {
+                    const sec = item.descriptor.section;
+                    const needsHeading = showSectionHeadings && sec !== lastRenderedSection;
+                    lastRenderedSection = sec;
+                    return (
+                      <Fragment key={item.descriptor.key}>
+                        {needsHeading && (
+                          <div
+                            className={`plm-section-heading ${idx === 0 ? 'plm-section-heading--first' : ''}`.trim()}
+                          >
+                            {getSectionTitle(sec)}
+                          </div>
+                        )}
+                        {renderOptionRow(item)}
+                      </Fragment>
+                    );
+                  })}
+
+                  {effectiveCategory === 'gamescope' &&
+                    !activeOptions.gamescopeEnabled &&
+                    !searchQuery.trim() && (
+                      <div className="plm-empty-box">{m.gamescopeEmptyHint}</div>
+                    )}
+
+                  {(effectiveCategory === 'extras' || effectiveCategory === 'all') &&
+                    !isGlobalView &&
+                    customGamescopeArgs.trim().length > 0 && (
+                      <div className="plm-empty-box">
+                        <div>
+                          {m.extrasPane.preservedGamescope}{' '}
+                          <code className="plm-empty-code">{customGamescopeArgs.trim()}</code>
+                        </div>
+                      </div>
+                    )}
+
+                  {filteredItems.length === 0 && (
+                    <div className="plm-empty-box">
+                      <span>
+                        {searchQuery.trim()
+                          ? m.emptySearchTitle(searchQuery.trim())
+                          : m.emptyActiveTitle}
+                      </span>
+                      <button
+                        type="button"
+                        className="plm-preset-btn"
+                        onClick={() => {
+                          setSearchQuery('');
+                          if (category === 'active') setCategory('salkim');
+                        }}
+                      >
+                        {m.clearFiltersBtn}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
-            </>
-          )}
+            </div>
+          </section>
         </div>
 
         <footer className="plm-footer">
@@ -1319,41 +1433,8 @@ export function LaunchManagerModal({
           )}
 
           <div className="plm-footer-bar">
-            <div className="plm-footer-utils">
-              {appId && (
-                <button
-                  type="button"
-                  className="plm-ghost-btn"
-                  onClick={() => {
-                    setManualPreviewEdit(false);
-                    setViewContext(isGlobalView ? 'app' : 'global');
-                  }}
-                >
-                  {isGlobalView ? m.footer.backToGameShort : m.footer.globalProfileShort}
-                </button>
-              )}
-              {!isGlobalView && appId && (
-                <button
-                  type="button"
-                  className="plm-ghost-btn"
-                  disabled={loading || saving}
-                  onClick={handleReimportFromSteam}
-                >
-                  {m.footer.reimportShort}
-                </button>
-              )}
-              <button
-                type="button"
-                className="plm-ghost-btn"
-                disabled={loading || saving || controlsReadOnly}
-                onClick={handleReset}
-              >
-                {m.footer.resetShort}
-              </button>
-            </div>
-
-            <div className="plm-footer-actions">
-              {isGlobalView && (
+            {isGlobalView && (
+              <div className="plm-footer-utils">
                 <DialogButton
                   className="plm-footer-btn"
                   disabled={loading || saving}
@@ -1361,8 +1442,10 @@ export function LaunchManagerModal({
                 >
                   {m.footer.syncAll(globalBoundCount)}
                 </DialogButton>
-              )}
+              </div>
+            )}
 
+            <div className="plm-footer-actions">
               <DialogButton
                 className="plm-footer-btn"
                 disabled={loading || saving || !isDirty}

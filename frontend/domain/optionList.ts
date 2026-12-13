@@ -372,19 +372,43 @@ export function filterOptionDescriptors(params: FilterOptionsParams): FilteredOp
   return result;
 }
 
+export function countActiveBySection(
+  options: LaunchOptionsConfig,
+  extraArgs: string,
+  customPrefixArgs: string,
+  isGlobalView: boolean,
+): Record<OptionDescriptorSection, number> {
+  const ctx: ActiveCheckContext = { options, extraArgs, customPrefixArgs };
+  const counts: Record<OptionDescriptorSection, number> = {
+    salkim: 0,
+    proton: 0,
+    performance: 0,
+    gamescope: 0,
+    mods: 0,
+    extras: 0,
+  };
+  for (const descriptor of OPTION_DESCRIPTORS) {
+    if (isGlobalView && descriptor.section === 'extras') continue;
+    if (isEffectiveActive(descriptor, ctx)) {
+      counts[descriptor.section]++;
+    }
+  }
+  return counts;
+}
+
 export function countActiveDescriptors(
   options: LaunchOptionsConfig,
   extraArgs: string,
   customPrefixArgs: string,
   isGlobalView: boolean,
 ): number {
-  const ctx: ActiveCheckContext = { options, extraArgs, customPrefixArgs };
-  let count = 0;
-  for (const descriptor of OPTION_DESCRIPTORS) {
-    if (isGlobalView && descriptor.section === 'extras') continue;
-    if (isEffectiveActive(descriptor, ctx)) {
-      count++;
-    }
-  }
-  return count;
+  const counts = countActiveBySection(options, extraArgs, customPrefixArgs, isGlobalView);
+  return (
+    counts.salkim +
+    counts.proton +
+    counts.performance +
+    counts.gamescope +
+    counts.mods +
+    counts.extras
+  );
 }
