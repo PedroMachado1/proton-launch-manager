@@ -29,6 +29,10 @@ Montar variáveis `PROTON_*`, `gamemoderun`, `mangohud` e flags do `gamescope` n
 | :---: | :---: |
 | ![Aba Mods & DLLs para WINEDLLOVERRIDES com chips de presets rápidos](docs/screenshots/modal-mods-dlls.png) | ![Aba Argumentos Extras preservando argumentos do jogo e prefixos manuais](docs/screenshots/modal-extra-args.png) |
 
+| Somente ativas | Todas as opções |
+| :---: | :---: |
+| ![Visão Somente ativas exibindo opções configuradas no Launch Manager](docs/screenshots/modal-active-only.png) | ![Visão Todas as opções com busca ao vivo entre seções](docs/screenshots/modal-all.png) |
+
 ## Como funciona
 
 O plugin executa uma interface React dentro da Steam Desktop junto a um backend leve em LuaJIT para persistência dos perfis:
