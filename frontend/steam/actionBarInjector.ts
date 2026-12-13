@@ -77,10 +77,6 @@ const ACTION_BAR_CSS = `
   color: #ffffff;
 }
 
-.plm-launch-btn[data-active="true"] {
-  box-shadow: inset 0 0 0 1px rgba(89, 191, 64, 0.55);
-}
-
 .plm-launch-btn__inner {
   display: inline-flex;
   align-items: center;
@@ -100,11 +96,10 @@ const ACTION_BAR_CSS = `
 }
 
 .plm-launch-btn__badge {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: #59bf40;
-  box-shadow: 0 0 6px rgba(89, 191, 64, 0.9);
   display: none;
   flex-shrink: 0;
 }

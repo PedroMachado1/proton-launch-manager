@@ -4,12 +4,12 @@ A [Millennium](https://steambrew.app) plugin for the Steam desktop client on Lin
 
 Read in [Português (PT-BR)](README.pt-BR.md).
 
-Setting up `PROTON_*` variables, `gamemoderun`, `mangohud`, and `gamescope` flags inside Steam's single-line Launch Options box quickly gets hard to read and easy to break. This plugin opens a clean settings modal right next to the game's action icons, lets you toggle curated options with inline `?` documentation, previews the assembled command live, and writes it straight to Steam.
+Setting up `PROTON_*` variables, `gamemoderun`, `mangohud`, and `gamescope` flags inside Steam's single-line Launch Options box quickly gets hard to read and easy to break. This plugin opens a Steam-native settings modal right next to the game's action icons with live search, category/active/mode filters, and expandable inline descriptions, previews the assembled command live, and writes it straight to Steam.
 
 - **Five curated sections**: covers **Proton Wineland (Salkim)** (`PROTON_UPSCALER_UPGRADE`, `PROTON_HUD`, OptiScaler, RADV, DXVK low latency), **Official / GE-Proton** (`PROTON_FSR4_UPGRADE`, `PROTON_FSR4_RDNA3_UPGRADE`, `PROTON_DLSS_UPGRADE`, `PROTON_ENABLE_NVAPI`, `PROTON_XESS_UPGRADE`, `PROTON_ENABLE_WAYLAND`, HDR/WSI, NTSync, WOW64, WineD3D/NoD3D11 fallbacks), **Performance** (`gamemoderun`, `mangohud`, `OBS_VKCAPTURE`, `DXVK_FRAME_RATE`, `VKD3D_FRAME_RATE`, 12 GB shader cache), **Gamescope** (internal/output resolutions, refresh rate & unfocused FPS caps, VRR, immediate flips, HDR/ITM, FSR/NIS filters & sharpness, cursor grab, Wayland socket, MangoApp, real-time priority), and **Mods & DLL Overrides** (`WINEDLLOVERRIDES` mod/ReShade presets).
 - **Global, Custom, and Disabled scopes**: share a default global profile across games while preserving per-game extra arguments, override an individual game with one click, or disable managed flags cleanly. Batch-sync updates to all Global-bound games at once.
-- **Built-in `?` help & live preview**: every control includes a quick explanation of what the flag does, when to use it, and conflict/anti-cheat warnings, plus one-click copy and manual command editing.
-- **English by default with Portuguese (`pt-BR`) toggle**: switch languages on the fly from the modal sidebar or the Millennium plugin panel.
+- **Live search, filters & inline details**: filter by text, section, or active options, view concise inline descriptions and expand usage or conflict/anti-cheat warnings on demand, preview or edit the assembled command live, and use `Discard` / `Apply` safely.
+- **English by default with Portuguese (`pt-BR`) toggle**: switch languages on the fly from the modal header or the Millennium plugin panel.
 
 ## Screenshots
 
@@ -43,7 +43,7 @@ The plugin runs a React frontend inside Steam's desktop UI paired with a small L
 Download the release `.zip` archive and extract the `proton-launch-manager` folder into `~/.local/share/millennium/plugins/`:
 
 ```sh
-unzip proton-launch-manager-v1.2.1.zip -d ~/.local/share/millennium/plugins/
+unzip proton-launch-manager-v1.3.0.zip -d ~/.local/share/millennium/plugins/
 ```
 
 Restart Steam completely, open **Millennium -> Plugins**, and enable **Proton & Gamescope Launch Manager**.

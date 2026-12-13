@@ -152,8 +152,8 @@ export function openLaunchModal(modal: ReactElement, opts: OpenLaunchModalOption
     return;
   }
 
-  const width = opts.width ?? 940;
-  const height = opts.height ?? 760;
+  const width = opts.width ?? 960;
+  const height = opts.height ?? 680;
 
   const props: ShowModalProps = {
     strTitle: opts.title,

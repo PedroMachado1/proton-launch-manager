@@ -25,6 +25,20 @@ export interface UiStrings {
   modal: {
     globalTitle: string;
     boundGamesCount: (count: number) => string;
+    subtitleGlobal: (activeCount: number, boundCount: number) => string;
+    subtitleApp: (activeCount: number, modeLabel: string, appId: number) => string;
+    subtitleAppDisabled: (appId: number) => string;
+    searchPlaceholder: string;
+    searchClearAria: string;
+    categoryAria: string;
+    allCategories: string;
+    activeOnly: string;
+    modeDropdownAria: string;
+    modeOptions: {
+      global: string;
+      custom: string;
+      disabled: string;
+    };
     modeLabel: string;
     modeGroupAria: string;
     modes: {
@@ -42,6 +56,14 @@ export interface UiStrings {
     languageLabel: string;
     loadingText: string;
     closeNoticeAria: string;
+    rowActive: string;
+    rowRequiresGamescope: string;
+    rowMoreDetails: string;
+    rowLessDetails: string;
+    rowWarningBadge: string;
+    emptySearchTitle: (query: string) => string;
+    emptyActiveTitle: string;
+    clearFiltersBtn: string;
     banners: {
       globalInheritPrefix: string;
       globalProfileStrong: string;
@@ -159,11 +181,20 @@ export interface UiStrings {
       manualTitle: string;
       applyToControls: string;
       done: string;
+      parseManual: string;
+      cancelManual: string;
       manualPlaceholder: string;
       disabledMeta: string;
       activeOptionsCount: (count: number) => string;
       syncAll: (count: number) => string;
       applying: string;
+      discard: string;
+      reimportShort: string;
+      resetShort: string;
+      globalProfileShort: string;
+      backToGameShort: string;
+      apply: string;
+      save: string;
       saveGlobal: string;
       saveSteam: string;
       close: string;
@@ -223,6 +254,22 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
     modal: {
       globalTitle: 'Global Profile (Default)',
       boundGamesCount: (count) => (count === 1 ? '1 linked game' : `${count} linked games`),
+      subtitleGlobal: (activeCount, boundCount) =>
+        `${activeCount} ${activeCount === 1 ? 'option' : 'options'} active · ${boundCount === 1 ? '1 linked game' : `${boundCount} linked games`}`,
+      subtitleApp: (activeCount, modeLabel, appId) =>
+        `${activeCount} ${activeCount === 1 ? 'option' : 'options'} active · ${modeLabel} · AppID ${appId}`,
+      subtitleAppDisabled: (appId) => `Disabled · AppID ${appId}`,
+      searchPlaceholder: 'Search options, flags, or variables...',
+      searchClearAria: 'Clear search',
+      categoryAria: 'Filter by category',
+      allCategories: 'All',
+      activeOnly: 'Active only',
+      modeDropdownAria: 'Profile mode',
+      modeOptions: {
+        global: 'Global profile',
+        custom: 'Custom profile',
+        disabled: 'Disabled',
+      },
       modeLabel: 'Game mode',
       modeGroupAria: 'Operation mode',
       modes: {
@@ -240,6 +287,14 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       languageLabel: 'Language',
       loadingText: 'Loading profiles and current Steam options...',
       closeNoticeAria: 'Dismiss notice',
+      rowActive: 'Active',
+      rowRequiresGamescope: 'Requires Gamescope',
+      rowMoreDetails: 'Details',
+      rowLessDetails: 'Hide details',
+      rowWarningBadge: 'Warning',
+      emptySearchTitle: (query) => `No options match "${query}".`,
+      emptyActiveTitle: 'No options are currently active.',
+      clearFiltersBtn: 'Show all options',
       banners: {
         globalInheritPrefix: 'Inheriting the',
         globalProfileStrong: 'Global Profile',
@@ -399,19 +454,28 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       footer: {
         noOptionsTitle: 'No active options',
         emptyCommandHint: '(no active options — Steam Launch Options will be cleared)',
-        copied: 'Copied ✓',
+        copied: 'Copied',
         copy: 'Copy',
         edit: 'Edit',
         manualTitle: 'Manual command editing',
         applyToControls: 'Apply to controls',
         done: 'Done',
-        manualPlaceholder: '(No active options — Steam Launch Options will be cleared)',
+        parseManual: 'Parse',
+        cancelManual: 'Cancel',
+        manualPlaceholder: 'Enter custom Steam launch options...',
         disabledMeta: 'Disabled mode',
         activeOptionsCount: (count) => (count === 1 ? '1 active option' : `${count} active options`),
         syncAll: (count) => `Sync all (${count})`,
         applying: 'Applying...',
-        saveGlobal: 'Save Global Profile',
-        saveSteam: 'Save & Apply to Steam',
+        discard: 'Discard',
+        reimportShort: 'Re-import',
+        resetShort: 'Reset',
+        globalProfileShort: 'Global profile',
+        backToGameShort: 'Back to game',
+        apply: 'Apply',
+        save: 'Save',
+        saveGlobal: 'Save',
+        saveSteam: 'Apply',
         close: 'Close',
       },
     },
@@ -467,6 +531,22 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
     modal: {
       globalTitle: 'Perfil Global (Padrão)',
       boundGamesCount: (count) => (count === 1 ? '1 jogo vinculado' : `${count} jogos vinculados`),
+      subtitleGlobal: (activeCount, boundCount) =>
+        `${activeCount} ${activeCount === 1 ? 'opção ativa' : 'opções ativas'} · ${boundCount === 1 ? '1 jogo vinculado' : `${boundCount} jogos vinculados`}`,
+      subtitleApp: (activeCount, modeLabel, appId) =>
+        `${activeCount} ${activeCount === 1 ? 'opção ativa' : 'opções ativas'} · ${modeLabel} · AppID ${appId}`,
+      subtitleAppDisabled: (appId) => `Desativado · AppID ${appId}`,
+      searchPlaceholder: 'Buscar opções, flags ou variáveis...',
+      searchClearAria: 'Limpar busca',
+      categoryAria: 'Filtrar por categoria',
+      allCategories: 'Todas',
+      activeOnly: 'Somente ativas',
+      modeDropdownAria: 'Modo do perfil',
+      modeOptions: {
+        global: 'Perfil Global',
+        custom: 'Personalizado',
+        disabled: 'Desativado',
+      },
       modeLabel: 'Modo do jogo',
       modeGroupAria: 'Modo de operação',
       modes: {
@@ -484,6 +564,14 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       languageLabel: 'Idioma',
       loadingText: 'Carregando perfis e opções atuais da Steam...',
       closeNoticeAria: 'Fechar aviso',
+      rowActive: 'Ativa',
+      rowRequiresGamescope: 'Requer Gamescope',
+      rowMoreDetails: 'Detalhes',
+      rowLessDetails: 'Ocultar detalhes',
+      rowWarningBadge: 'Aviso',
+      emptySearchTitle: (query) => `Nenhuma opção encontrada para "${query}".`,
+      emptyActiveTitle: 'Nenhuma opção está ativa no momento.',
+      clearFiltersBtn: 'Mostrar todas as opções',
       banners: {
         globalInheritPrefix: 'Herdando o',
         globalProfileStrong: 'Perfil Global',
@@ -643,19 +731,28 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       footer: {
         noOptionsTitle: 'Nenhuma opção ativa',
         emptyCommandHint: '(nenhuma opção ativa — Launch Options ficará vazia)',
-        copied: 'Copiado ✓',
+        copied: 'Copiado',
         copy: 'Copiar',
         edit: 'Editar',
         manualTitle: 'Edição manual do comando',
         applyToControls: 'Aplicar nos controles',
         done: 'Concluir',
-        manualPlaceholder: '(Nenhuma opção ativa — Launch Options da Steam ficará vazia)',
+        parseManual: 'Analisar',
+        cancelManual: 'Cancelar',
+        manualPlaceholder: 'Digite os parâmetros personalizados da Steam...',
         disabledMeta: 'Modo desativado',
         activeOptionsCount: (count) => (count === 1 ? '1 opção ativa' : `${count} opções ativas`),
         syncAll: (count) => `Sincronizar todos (${count})`,
         applying: 'Aplicando...',
-        saveGlobal: 'Salvar Perfil Global',
-        saveSteam: 'Salvar e Aplicar na Steam',
+        discard: 'Descartar',
+        reimportShort: 'Reimportar',
+        resetShort: 'Resetar',
+        globalProfileShort: 'Perfil global',
+        backToGameShort: 'Voltar ao jogo',
+        apply: 'Aplicar',
+        save: 'Salvar',
+        saveGlobal: 'Salvar',
+        saveSteam: 'Aplicar',
         close: 'Fechar',
       },
     },

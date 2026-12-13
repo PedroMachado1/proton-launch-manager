@@ -1,5 +1,6 @@
-import { DialogButton, Focusable, ModalRoot, Spinner, TextField } from '@steambrew/client';
+import { DialogButton, DialogButtonPrimary, Dropdown, ModalRoot, Spinner } from '@steambrew/client';
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -9,12 +10,16 @@ import {
 } from 'react';
 import {
   DLL_OVERRIDE_PRESETS,
+  DXVK_FPS_PRESETS,
+  GAMESCOPE_SHARPNESS_PRESETS,
   GAMESCOPE_UNFOCUSED_FPS_PRESETS,
   getGamescopeDisplayOptions,
   getGamescopeFilterOptions,
   getOptiscalerOptions,
   getProtonHudOptions,
   getSectionsMeta,
+  REFRESH_RATE_PRESETS,
+  type HelpKey,
 } from '../domain/catalog';
 import {
   buildLaunchCommand,
@@ -27,6 +32,13 @@ import {
 import { parseLaunchCommand } from '../domain/commandParser';
 import { getUiStrings } from '../domain/i18n';
 import {
+  countActiveDescriptors,
+  filterOptionDescriptors,
+  type CategoryFilterId,
+  type FilteredOptionItem,
+  type OptionDescriptorSection,
+} from '../domain/optionList';
+import {
   getGlobalBoundAppIds,
   normalizeLanguage,
   resolveEffectiveCommandForApp,
@@ -35,7 +47,6 @@ import {
   createDefaultLaunchOptions,
   type AppProfileMode,
   type LaunchOptionsConfig,
-  type OptionSectionId,
   type ProfilesStore,
   type UiLanguage,
 } from '../domain/types';
@@ -52,15 +63,10 @@ import {
   getSteamLaunchOptions,
   setSteamLaunchOptions,
 } from '../services/steamApps';
-import { useHelpPopoverState } from './HelpButton';
 import {
-  NativeButton,
   OptionDropdownRow,
-  OptionFpsSliderRow,
-  OptionGroupTitle,
-  OptionRefreshRateRow,
+  OptionPresetNumberRow,
   OptionResolutionRow,
-  OptionSharpnessRow,
   OptionTextRow,
   OptionToggleRow,
 } from './OptionControls';
@@ -73,21 +79,90 @@ export interface LaunchManagerModalProps {
   closeModal?: () => void;
 }
 
-type ModalTabId = OptionSectionId | 'extras';
-
 interface StatusBanner {
   type: 'info' | 'warn' | 'success' | 'error';
   text: string;
 }
 
+interface EditorSnapshot {
+  draftGlobal: LaunchOptionsConfig;
+  appMode: AppProfileMode;
+  appOptions: LaunchOptionsConfig;
+  extraArgs: string;
+  customPrefixArgs: string;
+  customGamescopeArgs: string;
+}
+
 const HAS_NATIVE_MODAL_ROOT =
   typeof ModalRoot === 'function' || (ModalRoot !== null && typeof ModalRoot === 'object');
 
-const MODE_ORDER: readonly { mode: AppProfileMode; danger?: boolean }[] = [
-  { mode: 'global' },
-  { mode: 'custom' },
-  { mode: 'disabled', danger: true },
-];
+type BooleanOptionKey = {
+  [K in keyof LaunchOptionsConfig]: LaunchOptionsConfig[K] extends boolean ? K : never;
+}[keyof LaunchOptionsConfig];
+
+const BOOLEAN_KEY_MAP: Partial<Record<HelpKey, BooleanOptionKey>> = {
+  protonUpscalerUpgrade: 'protonUpscalerUpgrade',
+  protonUpscalerInfo: 'protonUpscalerInfo',
+  protonRadv: 'protonRadv',
+  protonHudHide: 'protonHudHide',
+  protonHudGraphs: 'protonHudGraphs',
+  protonDxvkLowLatency: 'protonDxvkLowLatency',
+  disableWayland: 'disableWayland',
+  disablePipewire: 'disablePipewire',
+  protonFsr4Upgrade: 'protonFsr4Upgrade',
+  protonFsr4Rdna3Upgrade: 'protonFsr4Rdna3Upgrade',
+  protonMlfgUpgrade: 'protonMlfgUpgrade',
+  protonXessUpgrade: 'protonXessUpgrade',
+  protonEnableNvapi: 'protonEnableNvapi',
+  protonDlssUpgrade: 'protonDlssUpgrade',
+  protonEnableNgxUpdater: 'protonEnableNgxUpdater',
+  protonDlssIndicator: 'protonDlssIndicator',
+  protonHideNvidiaGpu: 'protonHideNvidiaGpu',
+  enableWayland: 'enableWayland',
+  enableHdr: 'enableHdr',
+  dxvkHdr: 'dxvkHdr',
+  enableHdrWsi: 'enableHdrWsi',
+  useNtsync: 'useNtsync',
+  protonUseWow64: 'protonUseWow64',
+  protonLocalShaderCache: 'protonLocalShaderCache',
+  protonUseWined3d: 'protonUseWined3d',
+  protonNoD3d11: 'protonNoD3d11',
+  noEsync: 'noEsync',
+  noFsync: 'noFsync',
+  protonLog: 'protonLog',
+  gamemode: 'gamemode',
+  mangohud: 'mangohud',
+  obsVkCapture: 'obsVkCapture',
+  unlimitedShaderCache: 'unlimitedShaderCache',
+  gamescopeEnabled: 'gamescopeEnabled',
+  gamescopeForceWindowsFullscreen: 'gamescopeForceWindowsFullscreen',
+  gamescopeAdaptiveSync: 'gamescopeAdaptiveSync',
+  gamescopeImmediateFlips: 'gamescopeImmediateFlips',
+  gamescopeHdrItmEnable: 'gamescopeHdrItmEnable',
+  gamescopeForceGrabCursor: 'gamescopeForceGrabCursor',
+  gamescopeExposeWayland: 'gamescopeExposeWayland',
+  gamescopeMangoApp: 'gamescopeMangoApp',
+  gamescopeRt: 'gamescopeRt',
+};
+
+function optionsEqual(a: LaunchOptionsConfig, b: LaunchOptionsConfig): boolean {
+  const keys = Object.keys(a) as Array<keyof LaunchOptionsConfig>;
+  for (const k of keys) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function snapshotsEqual(a: EditorSnapshot, b: EditorSnapshot): boolean {
+  return (
+    a.appMode === b.appMode &&
+    a.extraArgs === b.extraArgs &&
+    a.customPrefixArgs === b.customPrefixArgs &&
+    a.customGamescopeArgs === b.customGamescopeArgs &&
+    optionsEqual(a.draftGlobal, b.draftGlobal) &&
+    optionsEqual(a.appOptions, b.appOptions)
+  );
+}
 
 function ModalFrame({
   closeModal,
@@ -102,6 +177,7 @@ function ModalFrame({
         onCancel={closeModal}
         closeModal={closeModal}
         bAllowFullSize
+        className="plm-modal-dialog"
         modalClassName="plm-modal-shell"
       >
         {children}
@@ -119,10 +195,13 @@ export function LaunchManagerModal({
 }: LaunchManagerModalProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [isPopout, setIsPopout] = useState<boolean>(HAS_NATIVE_MODAL_ROOT);
   const [viewContext, setViewContext] = useState<'app' | 'global'>(
     appId ? initialView : 'global',
   );
-  const [activeTab, setActiveTab] = useState<ModalTabId>('salkim');
+  const [category, setCategory] = useState<CategoryFilterId>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
 
@@ -138,13 +217,12 @@ export function LaunchManagerModal({
   const [extraArgs, setExtraArgs] = useState<string>('');
   const [customPrefixArgs, setCustomPrefixArgs] = useState<string>('');
   const [customGamescopeArgs, setCustomGamescopeArgs] = useState<string>('');
+  const [baseline, setBaseline] = useState<EditorSnapshot | null>(null);
 
   const [manualPreviewEdit, setManualPreviewEdit] = useState<boolean>(false);
   const [manualPreviewText, setManualPreviewText] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
-
   const [banner, setBanner] = useState<StatusBanner | null>(null);
-  const { activeHelpKey, setActiveHelpKey, closeHelp } = useHelpPopoverState();
 
   const ui = useMemo(() => getUiStrings(language), [language]);
   const m = ui.modal;
@@ -158,6 +236,17 @@ export function LaunchManagerModal({
     () => (appId ? getAppDisplayName(appId) : m.globalTitle),
     [appId, m.globalTitle],
   );
+
+  useEffect(() => {
+    if (!HAS_NATIVE_MODAL_ROOT) {
+      setIsPopout(false);
+      return;
+    }
+    const hostWin = rootRef.current?.ownerDocument?.defaultView;
+    if (!hostWin) return;
+    const opener = parentWindow ?? window;
+    setIsPopout(hostWin !== opener && !hostWin.name?.startsWith('SP Desktop_'));
+  }, [parentWindow]);
 
   useEffect(() => {
     return () => {
@@ -178,9 +267,11 @@ export function LaunchManagerModal({
       const resolvedLang = normalizeLanguage(loadedStore.language);
       const loadStrings = getUiStrings(resolvedLang).modal;
 
-      setStore(loadedStore);
-      setLanguage(resolvedLang);
-      setDraftGlobal(loadedStore.global);
+      let nextAppMode: AppProfileMode = 'global';
+      let nextAppOptions: LaunchOptionsConfig = { ...loadedStore.global };
+      let nextExtraArgs = '';
+      let nextCustomPrefixArgs = '';
+      let nextCustomGamescopeArgs = '';
 
       if (appId) {
         const key = String(appId);
@@ -189,29 +280,29 @@ export function LaunchManagerModal({
         if (cancelled) return;
 
         if (existingApp) {
-          setAppMode(existingApp.mode);
-          setAppOptions(existingApp.options);
-          setExtraArgs(existingApp.extraArgs);
-          setCustomPrefixArgs(existingApp.customPrefixArgs ?? '');
-          setCustomGamescopeArgs(existingApp.customGamescopeArgs ?? '');
+          nextAppMode = existingApp.mode;
+          nextAppOptions = existingApp.options;
+          nextExtraArgs = existingApp.extraArgs;
+          nextCustomPrefixArgs = existingApp.customPrefixArgs ?? '';
+          nextCustomGamescopeArgs = existingApp.customGamescopeArgs ?? '';
         } else if (steamCurrentCmd.trim().length > 0) {
           const parsed = parseLaunchCommand(steamCurrentCmd);
           if (parsed.hasManagedFlags) {
-            setAppMode('custom');
-            setAppOptions(parsed.options);
-            setExtraArgs(parsed.extraArgs);
-            setCustomPrefixArgs(parsed.customPrefixArgs);
-            setCustomGamescopeArgs(parsed.customGamescopeArgs);
+            nextAppMode = 'custom';
+            nextAppOptions = parsed.options;
+            nextExtraArgs = parsed.extraArgs;
+            nextCustomPrefixArgs = parsed.customPrefixArgs;
+            nextCustomGamescopeArgs = parsed.customGamescopeArgs;
             setBanner({
               type: 'info',
               text: loadStrings.banners.importedFromSteam,
             });
           } else {
-            setAppMode('global');
-            setAppOptions({ ...loadedStore.global });
-            setExtraArgs(parsed.extraArgs);
-            setCustomPrefixArgs(parsed.customPrefixArgs);
-            setCustomGamescopeArgs(parsed.customGamescopeArgs);
+            nextAppMode = 'global';
+            nextAppOptions = { ...loadedStore.global };
+            nextExtraArgs = parsed.extraArgs;
+            nextCustomPrefixArgs = parsed.customPrefixArgs;
+            nextCustomGamescopeArgs = parsed.customGamescopeArgs;
             if (parsed.extraArgs) {
               setBanner({
                 type: 'info',
@@ -219,15 +310,25 @@ export function LaunchManagerModal({
               });
             }
           }
-        } else {
-          setAppMode('global');
-          setAppOptions({ ...loadedStore.global });
-          setExtraArgs('');
-          setCustomPrefixArgs('');
-          setCustomGamescopeArgs('');
         }
       }
 
+      setStore(loadedStore);
+      setLanguage(resolvedLang);
+      setDraftGlobal(loadedStore.global);
+      setAppMode(nextAppMode);
+      setAppOptions(nextAppOptions);
+      setExtraArgs(nextExtraArgs);
+      setCustomPrefixArgs(nextCustomPrefixArgs);
+      setCustomGamescopeArgs(nextCustomGamescopeArgs);
+      setBaseline({
+        draftGlobal: { ...loadedStore.global },
+        appMode: nextAppMode,
+        appOptions: { ...nextAppOptions },
+        extraArgs: nextExtraArgs,
+        customPrefixArgs: nextCustomPrefixArgs,
+        customGamescopeArgs: nextCustomGamescopeArgs,
+      });
       setLoading(false);
     }
 
@@ -250,10 +351,10 @@ export function LaunchManagerModal({
   const isGlobalView = viewContext === 'global' || !appId;
 
   useEffect(() => {
-    if (isGlobalView && activeTab === 'extras') {
-      setActiveTab('salkim');
+    if (isGlobalView && category === 'extras') {
+      setCategory('all');
     }
-  }, [isGlobalView, activeTab]);
+  }, [isGlobalView, category]);
 
   const activeOptions = isGlobalView
     ? draftGlobal
@@ -262,13 +363,74 @@ export function LaunchManagerModal({
       : draftGlobal;
   const controlsReadOnly = !isGlobalView && appMode !== 'custom';
 
-  const sectionCounts = useMemo(
-    () => countActiveOptionsBySection(activeOptions),
-    [activeOptions],
+  const currentSnapshot: EditorSnapshot = useMemo(
+    () => ({
+      draftGlobal,
+      appMode,
+      appOptions,
+      extraArgs,
+      customPrefixArgs,
+      customGamescopeArgs,
+    }),
+    [draftGlobal, appMode, appOptions, extraArgs, customPrefixArgs, customGamescopeArgs],
   );
-  const totalActiveCount = sumSectionCounts(sectionCounts);
-  const hasExtras = Boolean(
-    extraArgs.trim() || customPrefixArgs.trim() || customGamescopeArgs.trim(),
+
+  const isDirty = useMemo(() => {
+    if (!baseline) return false;
+    return !snapshotsEqual(currentSnapshot, baseline);
+  }, [baseline, currentSnapshot]);
+
+  const activeCount = useMemo(
+    () => countActiveDescriptors(activeOptions, extraArgs, customPrefixArgs, isGlobalView),
+    [activeOptions, extraArgs, customPrefixArgs, isGlobalView],
+  );
+
+  const filteredItems = useMemo(
+    () =>
+      filterOptionDescriptors({
+        options: activeOptions,
+        extraArgs,
+        customPrefixArgs,
+        category,
+        query: searchQuery,
+        lang: language,
+        isGlobalView,
+      }),
+    [activeOptions, extraArgs, customPrefixArgs, category, searchQuery, language, isGlobalView],
+  );
+
+  const categoryOptions = useMemo(() => {
+    const countFor = (cat: CategoryFilterId) =>
+      filterOptionDescriptors({
+        options: activeOptions,
+        extraArgs,
+        customPrefixArgs,
+        category: cat,
+        query: '',
+        lang: language,
+        isGlobalView,
+      }).length;
+
+    const opts: Array<{ data: CategoryFilterId; label: string }> = [
+      { data: 'all', label: `${m.allCategories} (${countFor('all')})` },
+      { data: 'active', label: `${m.activeOnly} (${countFor('active')})` },
+    ];
+    for (const sec of sectionsMeta) {
+      opts.push({ data: sec.id, label: `${sec.shortTitle} (${countFor(sec.id)})` });
+    }
+    if (!isGlobalView) {
+      opts.push({ data: 'extras', label: `${m.extrasTabTitle} (${countFor('extras')})` });
+    }
+    return opts;
+  }, [activeOptions, extraArgs, customPrefixArgs, language, isGlobalView, m, sectionsMeta]);
+
+  const modeDropdownOptions = useMemo(
+    () => [
+      { data: 'global' as AppProfileMode, label: m.modeOptions.global },
+      { data: 'custom' as AppProfileMode, label: m.modeOptions.custom },
+      { data: 'disabled' as AppProfileMode, label: m.modeOptions.disabled },
+    ],
+    [m.modeOptions],
   );
 
   const generatedPreview = useMemo(() => {
@@ -340,18 +502,6 @@ export function LaunchManagerModal({
     }
   };
 
-  const handleModeKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    const delta = event.key === 'ArrowRight' ? 1 : -1;
-    const nextIndex = (currentIndex + delta + MODE_ORDER.length) % MODE_ORDER.length;
-    const nextOpt = MODE_ORDER[nextIndex];
-    handleModeChange(nextOpt.mode);
-    const radios =
-      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
-    radios?.[nextIndex]?.focus();
-  };
-
   const handleCloneGlobalIntoCustom = () => {
     setAppMode('custom');
     setAppOptions({ ...draftGlobal });
@@ -394,6 +544,18 @@ export function LaunchManagerModal({
     });
   };
 
+  const handleDiscard = () => {
+    if (!baseline) return;
+    setDraftGlobal({ ...baseline.draftGlobal });
+    setAppMode(baseline.appMode);
+    setAppOptions({ ...baseline.appOptions });
+    setExtraArgs(baseline.extraArgs);
+    setCustomPrefixArgs(baseline.customPrefixArgs);
+    setCustomGamescopeArgs(baseline.customGamescopeArgs);
+    setManualPreviewEdit(false);
+    setBanner(null);
+  };
+
   const buildStoreSnapshot = (): ProfilesStore => {
     const nextApps = { ...store.apps };
     if (appId) {
@@ -414,6 +576,17 @@ export function LaunchManagerModal({
     };
   };
 
+  const captureCurrentAsBaseline = () => {
+    setBaseline({
+      draftGlobal: { ...draftGlobal },
+      appMode,
+      appOptions: { ...appOptions },
+      extraArgs,
+      customPrefixArgs,
+      customGamescopeArgs,
+    });
+  };
+
   const handleSave = async () => {
     setSaving(true);
     setBanner(null);
@@ -426,6 +599,7 @@ export function LaunchManagerModal({
         await setSteamLaunchOptions(appId, finalCommand);
         const persistRes = await saveProfilesStore(nextStore);
         setStore(nextStore);
+        captureCurrentAsBaseline();
         setBanner({
           type: persistRes.warning ? 'warn' : 'success',
           text: persistRes.warning
@@ -435,6 +609,7 @@ export function LaunchManagerModal({
       } else {
         const persistRes = await saveProfilesStore(nextStore);
         setStore(nextStore);
+        captureCurrentAsBaseline();
         setBanner({
           type: persistRes.warning ? 'warn' : 'success',
           text: persistRes.warning
@@ -460,6 +635,7 @@ export function LaunchManagerModal({
       const nextStore = buildStoreSnapshot();
       const persistRes = await saveProfilesStore(nextStore);
       setStore(nextStore);
+      captureCurrentAsBaseline();
 
       const boundIds = getGlobalBoundAppIds(nextStore);
       let appliedCount = 0;
@@ -542,6 +718,316 @@ export function LaunchManagerModal({
     }
   };
 
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape' && searchQuery.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSearchQuery('');
+    }
+  };
+
+  const getSectionTitle = (sec: OptionDescriptorSection): string => {
+    if (sec === 'extras') return m.extrasPane.title;
+    return sectionsMeta.find((s) => s.id === sec)?.shortTitle ?? sec;
+  };
+
+  const renderOptionRow = (item: FilteredOptionItem): ReactNode => {
+    const { descriptor, active, lockedByGamescope } = item;
+    const key = descriptor.key;
+    const title = descriptor.getTitle(language);
+    const flagHint = descriptor.getFlagHint(language);
+    const sectionLabel = getSectionTitle(descriptor.section);
+    const rowDisabled = controlsReadOnly || lockedByGamescope;
+
+    const shared = {
+      title,
+      sectionLabel,
+      flagHint,
+      helpKey: key,
+      lang: language,
+      active,
+      sub: descriptor.sub,
+      lockedByGamescope,
+    };
+
+    const boolField = BOOLEAN_KEY_MAP[key];
+    if (boolField) {
+      return (
+        <OptionToggleRow
+          key={key}
+          {...shared}
+          disabled={rowDisabled}
+          checked={activeOptions[boolField]}
+          onChange={(checked) => updateActiveOptions({ [boolField]: checked })}
+        />
+      );
+    }
+
+    switch (key) {
+      case 'gamescopeHdrEnabled':
+        return (
+          <OptionToggleRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            checked={activeOptions.gamescopeHdrEnabled}
+            onChange={(checked) =>
+              updateActiveOptions({
+                gamescopeHdrEnabled: checked,
+                ...(!checked ? { gamescopeHdrItmEnable: false } : {}),
+              })
+            }
+          />
+        );
+
+      case 'protonUseOptiscaler':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.protonUseOptiscaler}
+            options={optiscalerOptions}
+            onChange={(val) => updateActiveOptions({ protonUseOptiscaler: val })}
+          />
+        );
+
+      case 'protonHudLevel':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.protonHudLevel}
+            options={protonHudOptions}
+            onChange={(val) =>
+              updateActiveOptions({
+                protonHudLevel: val,
+                ...(val === '' ? { protonHudHide: false, protonHudGraphs: false } : {}),
+              })
+            }
+          />
+        );
+
+      case 'gamescopeDisplayMode':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.gamescopeDisplayMode}
+            options={gamescopeDisplayOptions}
+            onChange={(val) => updateActiveOptions({ gamescopeDisplayMode: val })}
+          />
+        );
+
+      case 'gamescopeFilter':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.gamescopeFilter}
+            options={gamescopeFilterOptions}
+            onChange={(val) =>
+              updateActiveOptions({
+                gamescopeFilter: val,
+                ...(val !== 'fsr' && val !== 'nis' ? { gamescopeSharpness: '' } : {}),
+              })
+            }
+          />
+        );
+
+      case 'waylandPrimaryMonitor':
+        return (
+          <OptionTextRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            inline
+            value={activeOptions.waylandPrimaryMonitor}
+            placeholder={m.options.waylandPrimaryMonitor.placeholder}
+            onChange={(val) => updateActiveOptions({ waylandPrimaryMonitor: val })}
+          />
+        );
+
+      case 'wineDllOverrides':
+        return (
+          <OptionTextRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.wineDllOverrides}
+            placeholder={m.options.wineDllOverrides.placeholder}
+            onChange={(val) => updateActiveOptions({ wineDllOverrides: val })}
+            belowExtra={
+              <div className="plm-preset-row">
+                {DLL_OVERRIDE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className="plm-preset-btn"
+                    data-active={
+                      hasDllOverridePreset(activeOptions.wineDllOverrides, preset) ? 'true' : 'false'
+                    }
+                    disabled={rowDisabled}
+                    onClick={() =>
+                      updateActiveOptions({
+                        wineDllOverrides: toggleDllOverridePreset(
+                          activeOptions.wineDllOverrides,
+                          preset,
+                        ),
+                      })
+                    }
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+        );
+
+      case 'extraArgs':
+        return (
+          <OptionTextRow
+            key={key}
+            {...shared}
+            disabled={false}
+            value={extraArgs}
+            placeholder={m.options.extraArgs.placeholder}
+            onChange={setExtraArgs}
+          />
+        );
+
+      case 'customPrefixArgs':
+        return (
+          <OptionTextRow
+            key={key}
+            {...shared}
+            disabled={appMode === 'disabled'}
+            value={customPrefixArgs}
+            placeholder={m.options.customPrefixArgs.placeholder}
+            onChange={setCustomPrefixArgs}
+          />
+        );
+
+      case 'dxvkFrameRate':
+        return (
+          <OptionPresetNumberRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.dxvkFrameRate}
+            presets={DXVK_FPS_PRESETS}
+            resetLabel={ui.controls.noLimit}
+            presetSuffix={` ${ui.controls.fpsSuffix}`}
+            placeholder={ui.controls.fpsPlaceholder}
+            onChange={(val) => updateActiveOptions({ dxvkFrameRate: val })}
+          />
+        );
+
+      case 'vkd3dFrameRate':
+        return (
+          <OptionPresetNumberRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.vkd3dFrameRate}
+            presets={DXVK_FPS_PRESETS}
+            resetLabel={ui.controls.noLimit}
+            presetSuffix={` ${ui.controls.fpsSuffix}`}
+            placeholder={ui.controls.fpsPlaceholder}
+            onChange={(val) => updateActiveOptions({ vkd3dFrameRate: val })}
+          />
+        );
+
+      case 'gamescopeRefreshRate':
+        return (
+          <OptionPresetNumberRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.gamescopeRefreshRate}
+            presets={REFRESH_RATE_PRESETS}
+            resetLabel={ui.controls.auto}
+            presetSuffix="Hz"
+            placeholder={ui.controls.hzPlaceholder}
+            onChange={(val) => updateActiveOptions({ gamescopeRefreshRate: val })}
+          />
+        );
+
+      case 'gamescopeUnfocusedRefreshRate':
+        return (
+          <OptionPresetNumberRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.gamescopeUnfocusedRefreshRate}
+            presets={GAMESCOPE_UNFOCUSED_FPS_PRESETS}
+            resetLabel={ui.controls.auto}
+            presetSuffix={` ${ui.controls.fpsSuffix}`}
+            placeholder={ui.controls.fpsPlaceholder}
+            onChange={(val) => updateActiveOptions({ gamescopeUnfocusedRefreshRate: val })}
+          />
+        );
+
+      case 'gamescopeSharpness':
+        return (
+          <OptionPresetNumberRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.gamescopeSharpness}
+            presets={GAMESCOPE_SHARPNESS_PRESETS}
+            resetLabel={ui.controls.auto}
+            placeholder={ui.controls.sharpnessPlaceholder}
+            min={0}
+            max={20}
+            clampOnInput
+            onChange={(val) => updateActiveOptions({ gamescopeSharpness: val })}
+          />
+        );
+
+      case 'gamescopeInternalResolution':
+        return (
+          <OptionResolutionRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            width={activeOptions.gamescopeInternalWidth}
+            height={activeOptions.gamescopeInternalHeight}
+            onChange={(w, h) =>
+              updateActiveOptions({
+                gamescopeInternalWidth: w,
+                gamescopeInternalHeight: h,
+              })
+            }
+          />
+        );
+
+      case 'gamescopeOutputResolution':
+        return (
+          <OptionResolutionRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            width={activeOptions.gamescopeOutputWidth}
+            height={activeOptions.gamescopeOutputHeight}
+            onChange={(w, h) =>
+              updateActiveOptions({
+                gamescopeOutputWidth: w,
+                gamescopeOutputHeight: h,
+              })
+            }
+          />
+        );
+
+      default:
+        return null;
+    }
+  };
+
   const hudConflict = Boolean(
     activeOptions.protonHudLevel &&
       (activeOptions.mangohud ||
@@ -551,8 +1037,15 @@ export function LaunchManagerModal({
     activeOptions.gamescopeEnabled && activeOptions.mangohud && activeOptions.gamescopeMangoApp,
   );
   const globalBoundCount = getGlobalBoundAppIds(store).length;
-  const activeSectionMeta = sectionsMeta.find((s) => s.id === activeTab);
   const previewValue = manualPreviewEdit ? manualPreviewText : generatedPreview;
+
+  const headerSubtitle = loading
+    ? m.loadingText
+    : isGlobalView
+      ? m.subtitleGlobal(activeCount, globalBoundCount)
+      : appMode === 'disabled'
+        ? m.subtitleAppDisabled(appId ?? 0)
+        : m.subtitleApp(activeCount, m.modes[appMode], appId ?? 0);
 
   const hasBanners = Boolean(
     (!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
@@ -561,1091 +1054,233 @@ export function LaunchManagerModal({
       banner,
   );
 
+  const showSectionHeadings = category === 'all';
+  let lastRenderedSection: OptionDescriptorSection | null = null;
+
   return (
     <ModalFrame closeModal={closeModal}>
-      <div ref={rootRef} className="plm-modal-root">
+      <div
+        ref={rootRef}
+        className="plm-modal-root"
+        data-popout={isPopout ? 'true' : 'false'}
+      >
         <style>{MODAL_STYLES}</style>
 
-        <header className="plm-modal-header">
-          <div className="plm-header-title-wrap">
-            <h2 className="plm-header-title">
-              {isGlobalView ? m.globalTitle : gameName}
-            </h2>
-            {!isGlobalView && appId && <span className="plm-appid-pill">AppID {appId}</span>}
+        <header className="plm-header">
+          <div className="plm-header-text">
+            <h2 className="plm-header-title">{isGlobalView ? m.globalTitle : gameName}</h2>
+            <p className="plm-header-sub">{headerSubtitle}</p>
           </div>
 
-          {!loading && isGlobalView && (
-            <div className="plm-header-actions">
-              <span className="plm-appid-pill">{m.boundGamesCount(globalBoundCount)}</span>
+          <div className="plm-header-right">
+            <div className="plm-lang-switch" role="group" aria-label={m.languageLabel}>
+              <button
+                type="button"
+                className="plm-lang-btn"
+                data-active={language === 'en' ? 'true' : 'false'}
+                onClick={() => handleLanguageChange('en')}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                className="plm-lang-btn"
+                data-active={language === 'pt-BR' ? 'true' : 'false'}
+                onClick={() => handleLanguageChange('pt-BR')}
+              >
+                PT
+              </button>
             </div>
-          )}
+          </div>
         </header>
 
-        <div className="plm-modal-body">
-          <aside className="plm-nav" aria-label={m.navAria}>
-            <Focusable className="plm-nav-list" flow-children="column" role="tablist" aria-orientation="vertical">
-              {sectionsMeta.map((sec) => {
-                const count = sectionCounts[sec.id];
-                const isActive = activeTab === sec.id;
-                return (
-                  <DialogButton
-                    key={sec.id}
-                    role="tab"
-                    aria-selected={isActive}
-                    className="plm-nav-item"
-                    data-active={isActive ? 'true' : 'false'}
-                    onClick={() => {
-                      closeHelp();
-                      setActiveTab(sec.id);
-                    }}
-                  >
-                    <span className="plm-nav-item-label">{sec.shortTitle}</span>
-                    {count > 0 && <span className="plm-nav-badge">{count}</span>}
-                  </DialogButton>
-                );
-              })}
+        <div className="plm-header-divider" />
 
-              {!isGlobalView && (
-                <DialogButton
-                  role="tab"
-                  aria-selected={activeTab === 'extras'}
-                  className="plm-nav-item"
-                  data-active={activeTab === 'extras' ? 'true' : 'false'}
-                  onClick={() => {
-                    closeHelp();
-                    setActiveTab('extras');
-                  }}
-                >
-                  <span className="plm-nav-item-label">{m.extrasTabTitle}</span>
-                  {hasExtras && <span className="plm-nav-dot" title={m.extrasActiveTitle} />}
-                </DialogButton>
-              )}
-            </Focusable>
-
-            <Focusable className="plm-nav-footer" flow-children="column">
-              {appId && (
-                <DialogButton
-                  className="plm-nav-action"
-                  onClick={() => {
-                    closeHelp();
-                    setManualPreviewEdit(false);
-                    setViewContext(isGlobalView ? 'app' : 'global');
-                  }}
-                >
-                  {isGlobalView ? m.backToGame : m.editGlobalProfile}
-                </DialogButton>
-              )}
-              {!isGlobalView && appId && (
-                <DialogButton
-                  className="plm-nav-action"
-                  disabled={loading || saving}
-                  onClick={handleReimportFromSteam}
-                >
-                  {m.reimportSteam}
-                </DialogButton>
-              )}
-              <DialogButton
-                className="plm-nav-action plm-nav-action--danger"
-                disabled={loading || saving || controlsReadOnly}
-                onClick={handleReset}
+        <div className="plm-toolbar">
+          <div className="plm-search-wrap">
+            <input
+              type="text"
+              className="plm-search-input"
+              value={searchQuery}
+              placeholder={m.searchPlaceholder}
+              aria-label={m.searchPlaceholder}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+            />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                className="plm-search-clear"
+                aria-label={m.searchClearAria}
+                onClick={() => setSearchQuery('')}
               >
-                {m.resetOptions}
-              </DialogButton>
+                ×
+              </button>
+            )}
+          </div>
 
-              <div className="plm-lang-row">
-                <span className="plm-lang-label">{m.languageLabel}</span>
-                <Focusable className="plm-lang-switch" flow-children="horizontal" role="group" aria-label={m.languageLabel}>
-                  <DialogButton
-                    className="plm-lang-btn"
-                    data-active={language === 'en' ? 'true' : 'false'}
-                    onClick={() => handleLanguageChange('en')}
-                  >
-                    EN
-                  </DialogButton>
-                  <DialogButton
-                    className="plm-lang-btn"
-                    data-active={language === 'pt-BR' ? 'true' : 'false'}
-                    onClick={() => handleLanguageChange('pt-BR')}
-                  >
-                    PT
-                  </DialogButton>
-                </Focusable>
-              </div>
-            </Focusable>
-          </aside>
+          <div className="plm-toolbar-cat" aria-label={m.categoryAria}>
+            <Dropdown
+              rgOptions={categoryOptions}
+              selectedOption={category}
+              onChange={(opt) => setCategory(opt.data as CategoryFilterId)}
+            />
+          </div>
 
-          <section className="plm-main">
-            {!loading && !isGlobalView && appId && (
-              <div className="plm-mode-bar">
-                <span className="plm-mode-label">{m.modeLabel}</span>
-                <Focusable className="plm-segmented" flow-children="horizontal" role="radiogroup" aria-label={m.modeGroupAria}>
-                  {MODE_ORDER.map((opt, idx) => {
-                    const selected = appMode === opt.mode;
-                    return (
-                      <DialogButton
-                        key={opt.mode}
-                        role="radio"
-                        aria-checked={selected}
-                        tabIndex={selected ? 0 : -1}
-                        className="plm-seg-btn"
-                        data-variant={opt.danger ? 'danger' : undefined}
-                        data-active={selected ? 'true' : 'false'}
-                        onClick={() => handleModeChange(opt.mode)}
-                        onKeyDown={(e) => handleModeKeyDown(e, idx)}
-                      >
-                        {m.modes[opt.mode]}
-                      </DialogButton>
-                    );
-                  })}
-                </Focusable>
+          {!isGlobalView && appId && (
+            <div className="plm-toolbar-mode" aria-label={m.modeDropdownAria}>
+              <Dropdown
+                rgOptions={modeDropdownOptions}
+                selectedOption={appMode}
+                disabled={loading || saving}
+                onChange={(opt) => handleModeChange(opt.data as AppProfileMode)}
+              />
+            </div>
+          )}
+        </div>
+
+        {hasBanners && (
+          <div className="plm-banners">
+            {!loading && !isGlobalView && appMode === 'global' && (
+              <div className="plm-banner plm-banner--info">
+                <span className="plm-banner-text">
+                  {m.banners.globalInheritPrefix}{' '}
+                  <strong>{m.banners.globalProfileStrong}</strong>{' '}
+                  {m.banners.globalInheritSuffix}
+                </span>
+                <div className="plm-banner-actions">
+                  <button
+                    type="button"
+                    className="plm-banner-btn"
+                    onClick={handleCloneGlobalIntoCustom}
+                  >
+                    {m.banners.customizeGameBtn}
+                  </button>
+                </div>
               </div>
             )}
 
-            {hasBanners && (
-              <div className="plm-banners">
-                {!loading && !isGlobalView && appMode === 'global' && (
-                  <div className="plm-banner plm-banner--info">
-                    <span className="plm-banner-text">
-                      {m.banners.globalInheritPrefix}{' '}
-                      <strong>{m.banners.globalProfileStrong}</strong>{' '}
-                      {m.banners.globalInheritSuffix}
-                    </span>
-                    <div className="plm-banner-actions">
-                      <DialogButton
-                        className="plm-banner-btn"
-                        onClick={handleCloneGlobalIntoCustom}
+            {!loading && !isGlobalView && appMode === 'disabled' && (
+              <div className="plm-banner plm-banner--warn">
+                <span className="plm-banner-text">{m.banners.disabledMode}</span>
+              </div>
+            )}
+
+            {hudConflict && (
+              <div className="plm-banner plm-banner--warn">
+                <span className="plm-banner-text">{m.banners.hudConflict}</span>
+              </div>
+            )}
+
+            {mangoGamescopeConflict && (
+              <div className="plm-banner plm-banner--warn">
+                <span className="plm-banner-text">{m.banners.mangoGamescopeConflict}</span>
+              </div>
+            )}
+
+            {banner && (
+              <div className={`plm-banner plm-banner--${banner.type}`}>
+                <span className="plm-banner-text">{banner.text}</span>
+                <button
+                  type="button"
+                  className="plm-banner-close"
+                  aria-label={m.closeNoticeAria}
+                  onClick={() => setBanner(null)}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="plm-list-scroll">
+          {loading ? (
+            <div className="plm-loading-state">
+              <Spinner className="plm-modal-spinner" />
+              <span>{m.loadingText}</span>
+            </div>
+          ) : (
+            <>
+              {filteredItems.map((item, idx) => {
+                const sec = item.descriptor.section;
+                const needsHeading = showSectionHeadings && sec !== lastRenderedSection;
+                lastRenderedSection = sec;
+                return (
+                  <Fragment key={item.descriptor.key}>
+                    {needsHeading && (
+                      <div
+                        className={`plm-section-heading ${idx === 0 ? 'plm-section-heading--first' : ''}`.trim()}
                       >
-                        {m.banners.customizeGameBtn}
-                      </DialogButton>
+                        {getSectionTitle(sec)}
+                      </div>
+                    )}
+                    {renderOptionRow(item)}
+                  </Fragment>
+                );
+              })}
+
+              {category === 'gamescope' &&
+                !activeOptions.gamescopeEnabled &&
+                !searchQuery.trim() && (
+                  <div className="plm-empty-box">{m.gamescopeEmptyHint}</div>
+                )}
+
+              {(category === 'extras' || category === 'all') &&
+                !isGlobalView &&
+                customGamescopeArgs.trim().length > 0 && (
+                  <div className="plm-empty-box">
+                    <div>
+                      {m.extrasPane.preservedGamescope}{' '}
+                      <code className="plm-empty-code">{customGamescopeArgs.trim()}</code>
                     </div>
                   </div>
                 )}
 
-                {!loading && !isGlobalView && appMode === 'disabled' && (
-                  <div className="plm-banner plm-banner--warn">
-                    <span className="plm-banner-text">{m.banners.disabledMode}</span>
-                  </div>
-                )}
-
-                {hudConflict && (
-                  <div className="plm-banner plm-banner--warn">
-                    <span className="plm-banner-text">{m.banners.hudConflict}</span>
-                  </div>
-                )}
-
-                {mangoGamescopeConflict && (
-                  <div className="plm-banner plm-banner--warn">
-                    <span className="plm-banner-text">{m.banners.mangoGamescopeConflict}</span>
-                  </div>
-                )}
-
-                {banner && (
-                  <div className={`plm-banner plm-banner--${banner.type}`}>
-                    <span className="plm-banner-text">{banner.text}</span>
-                    <DialogButton
-                      className="plm-banner-close"
-                      aria-label={m.closeNoticeAria}
-                      onClick={() => setBanner(null)}
-                    >
-                      ✕
-                    </DialogButton>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="plm-modal-scroll">
-              {loading ? (
-                <div className="plm-loading-state">
-                  <Spinner className="plm-spinner" />
-                  <span>{m.loadingText}</span>
+              {filteredItems.length === 0 && (
+                <div className="plm-empty-box">
+                  <span>
+                    {searchQuery.trim()
+                      ? m.emptySearchTitle(searchQuery.trim())
+                      : m.emptyActiveTitle}
+                  </span>
+                  <button
+                    type="button"
+                    className="plm-preset-btn"
+                    onClick={() => {
+                      setCategory('all');
+                      setSearchQuery('');
+                    }}
+                  >
+                    {m.clearFiltersBtn}
+                  </button>
                 </div>
-              ) : (
-                <>
-                  <div className="plm-pane-head">
-                    <h3 className="plm-pane-title">
-                      {activeTab === 'extras' ? m.extrasPane.title : activeSectionMeta?.title}
-                    </h3>
-                    <p className="plm-pane-sub">
-                      {activeTab === 'extras'
-                        ? m.extrasPane.subtitle
-                        : activeSectionMeta?.subtitle}
-                    </p>
-                  </div>
-
-                  {activeTab === 'salkim' && (
-                    <>
-                      <OptionGroupTitle title={m.groups.upscalingDrivers} first />
-                      <OptionToggleRow
-                        title={m.options.protonUpscalerUpgrade}
-                        flagHint="PROTON_UPSCALER_UPGRADE=1"
-                        helpKey="protonUpscalerUpgrade"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonUpscalerUpgrade}
-                        onChange={(checked) => updateActiveOptions({ protonUpscalerUpgrade: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonUpscalerInfo}
-                        flagHint="PROTON_UPSCALER_INFO=1"
-                        helpKey="protonUpscalerInfo"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonUpscalerInfo}
-                        onChange={(checked) => updateActiveOptions({ protonUpscalerInfo: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonRadv}
-                        flagHint="PROTON_RADV=1"
-                        helpKey="protonRadv"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonRadv}
-                        onChange={(checked) => updateActiveOptions({ protonRadv: checked })}
-                      />
-
-                      <OptionDropdownRow
-                        title={m.options.protonUseOptiscaler.title}
-                        flagHint={m.options.protonUseOptiscaler.flagHint}
-                        helpKey="protonUseOptiscaler"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        inline
-                        value={activeOptions.protonUseOptiscaler}
-                        options={optiscalerOptions}
-                        onChange={(val) => updateActiveOptions({ protonUseOptiscaler: val })}
-                      />
-
-                      <OptionGroupTitle title={m.groups.hudLatency} />
-                      <OptionDropdownRow
-                        title={m.options.protonHudLevel.title}
-                        flagHint={m.options.protonHudLevel.flagHint}
-                        helpKey="protonHudLevel"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        value={activeOptions.protonHudLevel}
-                        options={protonHudOptions}
-                        onChange={(val) =>
-                          updateActiveOptions({
-                            protonHudLevel: val,
-                            ...(val === '' ? { protonHudHide: false, protonHudGraphs: false } : {}),
-                          })
-                        }
-                      />
-
-                      {activeOptions.protonHudLevel !== '' && (
-                        <>
-                          <OptionToggleRow
-                            title={m.options.protonHudHide}
-                            flagHint=",hide"
-                            helpKey="protonHudHide"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            sub
-                            checked={activeOptions.protonHudHide}
-                            onChange={(checked) => updateActiveOptions({ protonHudHide: checked })}
-                          />
-
-                          <OptionToggleRow
-                            title={m.options.protonHudGraphs}
-                            flagHint=",fps.graph,latency.queue.graph,latency.display.graph"
-                            helpKey="protonHudGraphs"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            sub
-                            checked={activeOptions.protonHudGraphs}
-                            onChange={(checked) => updateActiveOptions({ protonHudGraphs: checked })}
-                          />
-                        </>
-                      )}
-
-                      <OptionToggleRow
-                        title={m.options.protonDxvkLowLatency}
-                        flagHint="PROTON_DXVK_LOWLATENCY=1"
-                        helpKey="protonDxvkLowLatency"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonDxvkLowLatency}
-                        onChange={(checked) => updateActiveOptions({ protonDxvkLowLatency: checked })}
-                      />
-
-                      <OptionGroupTitle title={m.groups.waylandAudio} />
-                      <OptionTextRow
-                        title={m.options.waylandPrimaryMonitor.title}
-                        flagHint={m.options.waylandPrimaryMonitor.flagHint}
-                        helpKey="waylandPrimaryMonitor"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        inline
-                        value={activeOptions.waylandPrimaryMonitor}
-                        placeholder={m.options.waylandPrimaryMonitor.placeholder}
-                        onChange={(val) => updateActiveOptions({ waylandPrimaryMonitor: val })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.disableWayland}
-                        flagHint="PROTON_ENABLE_WAYLAND=0"
-                        helpKey="disableWayland"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.disableWayland}
-                        onChange={(checked) => updateActiveOptions({ disableWayland: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.disablePipewire}
-                        flagHint="PROTON_USE_PIPEWIRE=0"
-                        helpKey="disablePipewire"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.disablePipewire}
-                        onChange={(checked) => updateActiveOptions({ disablePipewire: checked })}
-                      />
-                    </>
-                  )}
-
-                  {activeTab === 'proton' && (
-                    <>
-                      <OptionGroupTitle title={m.groups.upscalersGpu} first />
-                      <OptionToggleRow
-                        title={m.options.protonFsr4Upgrade}
-                        flagHint="PROTON_FSR4_UPGRADE=1"
-                        helpKey="protonFsr4Upgrade"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonFsr4Upgrade}
-                        onChange={(checked) => updateActiveOptions({ protonFsr4Upgrade: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonFsr4Rdna3Upgrade}
-                        flagHint="PROTON_FSR4_RDNA3_UPGRADE=1"
-                        helpKey="protonFsr4Rdna3Upgrade"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonFsr4Rdna3Upgrade}
-                        onChange={(checked) =>
-                          updateActiveOptions({ protonFsr4Rdna3Upgrade: checked })
-                        }
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonMlfgUpgrade}
-                        flagHint="PROTON_MLFG_UPGRADE=1"
-                        helpKey="protonMlfgUpgrade"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonMlfgUpgrade}
-                        onChange={(checked) => updateActiveOptions({ protonMlfgUpgrade: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonXessUpgrade}
-                        flagHint="PROTON_XESS_UPGRADE=1"
-                        helpKey="protonXessUpgrade"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonXessUpgrade}
-                        onChange={(checked) => updateActiveOptions({ protonXessUpgrade: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonEnableNvapi}
-                        flagHint="PROTON_ENABLE_NVAPI=1"
-                        helpKey="protonEnableNvapi"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonEnableNvapi}
-                        onChange={(checked) => updateActiveOptions({ protonEnableNvapi: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonDlssUpgrade}
-                        flagHint="PROTON_DLSS_UPGRADE=1"
-                        helpKey="protonDlssUpgrade"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonDlssUpgrade}
-                        onChange={(checked) => updateActiveOptions({ protonDlssUpgrade: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonEnableNgxUpdater}
-                        flagHint="PROTON_ENABLE_NGX_UPDATER=1"
-                        helpKey="protonEnableNgxUpdater"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonEnableNgxUpdater}
-                        onChange={(checked) =>
-                          updateActiveOptions({ protonEnableNgxUpdater: checked })
-                        }
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonDlssIndicator}
-                        flagHint="PROTON_DLSS_INDICATOR=1"
-                        helpKey="protonDlssIndicator"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonDlssIndicator}
-                        onChange={(checked) => updateActiveOptions({ protonDlssIndicator: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonHideNvidiaGpu}
-                        flagHint="PROTON_HIDE_NVIDIA_GPU=1"
-                        helpKey="protonHideNvidiaGpu"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonHideNvidiaGpu}
-                        onChange={(checked) => updateActiveOptions({ protonHideNvidiaGpu: checked })}
-                      />
-
-                      <OptionGroupTitle title={m.groups.waylandHdrSync} />
-                      <OptionToggleRow
-                        title={m.options.enableWayland}
-                        flagHint="PROTON_ENABLE_WAYLAND=1"
-                        helpKey="enableWayland"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.enableWayland}
-                        onChange={(checked) => updateActiveOptions({ enableWayland: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.enableHdr}
-                        flagHint="PROTON_ENABLE_HDR=1"
-                        helpKey="enableHdr"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.enableHdr}
-                        onChange={(checked) => updateActiveOptions({ enableHdr: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.dxvkHdr}
-                        flagHint="DXVK_HDR=1"
-                        helpKey="dxvkHdr"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.dxvkHdr}
-                        onChange={(checked) => updateActiveOptions({ dxvkHdr: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.enableHdrWsi}
-                        flagHint="ENABLE_HDR_WSI=1"
-                        helpKey="enableHdrWsi"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.enableHdrWsi}
-                        onChange={(checked) => updateActiveOptions({ enableHdrWsi: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.useNtsync}
-                        flagHint="PROTON_USE_NTSYNC=1"
-                        helpKey="useNtsync"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.useNtsync}
-                        onChange={(checked) => updateActiveOptions({ useNtsync: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonUseWow64}
-                        flagHint="PROTON_USE_WOW64=1"
-                        helpKey="protonUseWow64"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonUseWow64}
-                        onChange={(checked) => updateActiveOptions({ protonUseWow64: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonLocalShaderCache}
-                        flagHint="PROTON_LOCAL_SHADER_CACHE=1"
-                        helpKey="protonLocalShaderCache"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonLocalShaderCache}
-                        onChange={(checked) =>
-                          updateActiveOptions({ protonLocalShaderCache: checked })
-                        }
-                      />
-
-                      <OptionGroupTitle title={m.groups.diagnostics} />
-                      <OptionToggleRow
-                        title={m.options.protonUseWined3d}
-                        flagHint="PROTON_USE_WINED3D=1"
-                        helpKey="protonUseWined3d"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonUseWined3d}
-                        onChange={(checked) => updateActiveOptions({ protonUseWined3d: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonNoD3d11}
-                        flagHint="PROTON_NO_D3D11=1"
-                        helpKey="protonNoD3d11"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonNoD3d11}
-                        onChange={(checked) => updateActiveOptions({ protonNoD3d11: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.noEsync}
-                        flagHint="PROTON_NO_ESYNC=1"
-                        helpKey="noEsync"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.noEsync}
-                        onChange={(checked) => updateActiveOptions({ noEsync: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.noFsync}
-                        flagHint="PROTON_NO_FSYNC=1"
-                        helpKey="noFsync"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.noFsync}
-                        onChange={(checked) => updateActiveOptions({ noFsync: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.protonLog}
-                        flagHint="PROTON_LOG=1"
-                        helpKey="protonLog"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.protonLog}
-                        onChange={(checked) => updateActiveOptions({ protonLog: checked })}
-                      />
-                    </>
-                  )}
-
-                  {activeTab === 'performance' && (
-                    <>
-                      <OptionGroupTitle title={m.groups.wrappersCapture} first />
-                      <OptionToggleRow
-                        title={m.options.gamemode}
-                        flagHint="gamemoderun"
-                        helpKey="gamemode"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.gamemode}
-                        onChange={(checked) => updateActiveOptions({ gamemode: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.mangohud}
-                        flagHint="mangohud"
-                        helpKey="mangohud"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.mangohud}
-                        onChange={(checked) => updateActiveOptions({ mangohud: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.obsVkCapture}
-                        flagHint="OBS_VKCAPTURE=1"
-                        helpKey="obsVkCapture"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.obsVkCapture}
-                        onChange={(checked) => updateActiveOptions({ obsVkCapture: checked })}
-                      />
-
-                      <OptionToggleRow
-                        title={m.options.unlimitedShaderCache}
-                        flagHint="__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 MESA_SHADER_CACHE_MAX_SIZE=12G"
-                        helpKey="unlimitedShaderCache"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.unlimitedShaderCache}
-                        onChange={(checked) => updateActiveOptions({ unlimitedShaderCache: checked })}
-                      />
-
-                      <OptionGroupTitle title={m.groups.frameLimiters} />
-                      <OptionFpsSliderRow
-                        title={m.options.dxvkFrameRate.title}
-                        flagHint={m.options.dxvkFrameRate.flagHint}
-                        helpKey="dxvkFrameRate"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        value={activeOptions.dxvkFrameRate}
-                        onChange={(val) => updateActiveOptions({ dxvkFrameRate: val })}
-                      />
-
-                      <OptionFpsSliderRow
-                        title={m.options.vkd3dFrameRate.title}
-                        flagHint={m.options.vkd3dFrameRate.flagHint}
-                        helpKey="vkd3dFrameRate"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        value={activeOptions.vkd3dFrameRate}
-                        onChange={(val) => updateActiveOptions({ vkd3dFrameRate: val })}
-                      />
-                    </>
-                  )}
-
-                  {activeTab === 'gamescope' && (
-                    <>
-                      <OptionToggleRow
-                        title={m.options.gamescopeEnabled}
-                        flagHint="gamescope ... -- %command%"
-                        helpKey="gamescopeEnabled"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={controlsReadOnly}
-                        lang={language}
-                        checked={activeOptions.gamescopeEnabled}
-                        onChange={(checked) => updateActiveOptions({ gamescopeEnabled: checked })}
-                      />
-
-                      {!activeOptions.gamescopeEnabled ? (
-                        <div className="plm-empty-hint">{m.gamescopeEmptyHint}</div>
-                      ) : (
-                        <>
-                          <OptionGroupTitle title={m.groups.resolutionDisplay} />
-                          <OptionResolutionRow
-                            title={m.options.gamescopeInternalResolution.title}
-                            flagHint={m.options.gamescopeInternalResolution.flagHint}
-                            helpKey="gamescopeInternalResolution"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            width={activeOptions.gamescopeInternalWidth}
-                            height={activeOptions.gamescopeInternalHeight}
-                            onChange={(w, h) =>
-                              updateActiveOptions({
-                                gamescopeInternalWidth: w,
-                                gamescopeInternalHeight: h,
-                              })
-                            }
-                          />
-
-                          <OptionResolutionRow
-                            title={m.options.gamescopeOutputResolution.title}
-                            flagHint={m.options.gamescopeOutputResolution.flagHint}
-                            helpKey="gamescopeOutputResolution"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            width={activeOptions.gamescopeOutputWidth}
-                            height={activeOptions.gamescopeOutputHeight}
-                            onChange={(w, h) =>
-                              updateActiveOptions({
-                                gamescopeOutputWidth: w,
-                                gamescopeOutputHeight: h,
-                              })
-                            }
-                          />
-
-                          <OptionRefreshRateRow
-                            title={m.options.gamescopeRefreshRate.title}
-                            flagHint={m.options.gamescopeRefreshRate.flagHint}
-                            helpKey="gamescopeRefreshRate"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            value={activeOptions.gamescopeRefreshRate}
-                            onChange={(val) => updateActiveOptions({ gamescopeRefreshRate: val })}
-                          />
-
-                          <OptionRefreshRateRow
-                            title={m.options.gamescopeUnfocusedRefreshRate.title}
-                            flagHint={m.options.gamescopeUnfocusedRefreshRate.flagHint}
-                            helpKey="gamescopeUnfocusedRefreshRate"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            value={activeOptions.gamescopeUnfocusedRefreshRate}
-                            presets={GAMESCOPE_UNFOCUSED_FPS_PRESETS}
-                            unitSuffix="FPS"
-                            placeholder={ui.controls.fpsPlaceholder}
-                            onChange={(val) =>
-                              updateActiveOptions({ gamescopeUnfocusedRefreshRate: val })
-                            }
-                          />
-
-                          <OptionDropdownRow
-                            title={m.options.gamescopeDisplayMode}
-                            flagHint="-f | -b"
-                            helpKey="gamescopeDisplayMode"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            inline
-                            value={activeOptions.gamescopeDisplayMode}
-                            options={gamescopeDisplayOptions}
-                            onChange={(val) => updateActiveOptions({ gamescopeDisplayMode: val })}
-                          />
-
-                          <OptionToggleRow
-                            title={m.options.gamescopeForceWindowsFullscreen}
-                            flagHint="--force-windows-fullscreen"
-                            helpKey="gamescopeForceWindowsFullscreen"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeForceWindowsFullscreen}
-                            onChange={(checked) =>
-                              updateActiveOptions({ gamescopeForceWindowsFullscreen: checked })
-                            }
-                          />
-
-                          <OptionDropdownRow
-                            title={m.options.gamescopeFilter}
-                            flagHint="-F <linear|nearest|fsr|nis>"
-                            helpKey="gamescopeFilter"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            inline
-                            value={activeOptions.gamescopeFilter}
-                            options={gamescopeFilterOptions}
-                            onChange={(val) =>
-                              updateActiveOptions({
-                                gamescopeFilter: val,
-                                ...(val !== 'fsr' && val !== 'nis'
-                                  ? { gamescopeSharpness: '' }
-                                  : {}),
-                              })
-                            }
-                          />
-
-                          {(activeOptions.gamescopeFilter === 'fsr' ||
-                            activeOptions.gamescopeFilter === 'nis' ||
-                            activeOptions.gamescopeSharpness !== '') && (
-                            <OptionSharpnessRow
-                              title={m.options.gamescopeSharpness.title}
-                              flagHint={m.options.gamescopeSharpness.flagHint}
-                              helpKey="gamescopeSharpness"
-                              activeHelpKey={activeHelpKey}
-                              onToggleHelp={setActiveHelpKey}
-                              disabled={controlsReadOnly}
-                              lang={language}
-                              sub
-                              value={activeOptions.gamescopeSharpness}
-                              onChange={(val) => updateActiveOptions({ gamescopeSharpness: val })}
-                            />
-                          )}
-
-                          <OptionGroupTitle title={m.groups.syncHdrCursor} />
-                          <OptionToggleRow
-                            title={m.options.gamescopeAdaptiveSync}
-                            flagHint="--adaptive-sync"
-                            helpKey="gamescopeAdaptiveSync"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeAdaptiveSync}
-                            onChange={(checked) =>
-                              updateActiveOptions({ gamescopeAdaptiveSync: checked })
-                            }
-                          />
-
-                          <OptionToggleRow
-                            title={m.options.gamescopeImmediateFlips}
-                            flagHint="--immediate-flips"
-                            helpKey="gamescopeImmediateFlips"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeImmediateFlips}
-                            onChange={(checked) =>
-                              updateActiveOptions({ gamescopeImmediateFlips: checked })
-                            }
-                          />
-
-                          <OptionToggleRow
-                            title={m.options.gamescopeHdrEnabled}
-                            flagHint="--hdr-enabled"
-                            helpKey="gamescopeHdrEnabled"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeHdrEnabled}
-                            onChange={(checked) =>
-                              updateActiveOptions({
-                                gamescopeHdrEnabled: checked,
-                                ...(!checked ? { gamescopeHdrItmEnable: false } : {}),
-                              })
-                            }
-                          />
-
-                          {(activeOptions.gamescopeHdrEnabled ||
-                            activeOptions.gamescopeHdrItmEnable) && (
-                            <OptionToggleRow
-                              title={m.options.gamescopeHdrItmEnable}
-                              flagHint="--hdr-itm-enable"
-                              helpKey="gamescopeHdrItmEnable"
-                              activeHelpKey={activeHelpKey}
-                              onToggleHelp={setActiveHelpKey}
-                              disabled={controlsReadOnly}
-                              lang={language}
-                              sub
-                              checked={activeOptions.gamescopeHdrItmEnable}
-                              onChange={(checked) =>
-                                updateActiveOptions({ gamescopeHdrItmEnable: checked })
-                              }
-                            />
-                          )}
-
-                          <OptionToggleRow
-                            title={m.options.gamescopeForceGrabCursor}
-                            flagHint="--force-grab-cursor"
-                            helpKey="gamescopeForceGrabCursor"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeForceGrabCursor}
-                            onChange={(checked) =>
-                              updateActiveOptions({ gamescopeForceGrabCursor: checked })
-                            }
-                          />
-
-                          <OptionGroupTitle title={m.groups.gamescopeIntegration} />
-                          <OptionToggleRow
-                            title={m.options.gamescopeExposeWayland}
-                            flagHint="--expose-wayland"
-                            helpKey="gamescopeExposeWayland"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeExposeWayland}
-                            onChange={(checked) =>
-                              updateActiveOptions({ gamescopeExposeWayland: checked })
-                            }
-                          />
-
-                          <OptionToggleRow
-                            title={m.options.gamescopeMangoApp}
-                            flagHint="--mangoapp"
-                            helpKey="gamescopeMangoApp"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeMangoApp}
-                            onChange={(checked) =>
-                              updateActiveOptions({ gamescopeMangoApp: checked })
-                            }
-                          />
-
-                          <OptionToggleRow
-                            title={m.options.gamescopeRt}
-                            flagHint="--rt"
-                            helpKey="gamescopeRt"
-                            activeHelpKey={activeHelpKey}
-                            onToggleHelp={setActiveHelpKey}
-                            disabled={controlsReadOnly}
-                            lang={language}
-                            checked={activeOptions.gamescopeRt}
-                            onChange={(checked) => updateActiveOptions({ gamescopeRt: checked })}
-                          />
-                        </>
-                      )}
-                    </>
-                  )}
-
-                  {activeTab === 'mods' && (
-                    <OptionTextRow
-                      title={m.options.wineDllOverrides.title}
-                      flagHint={m.options.wineDllOverrides.flagHint}
-                      helpKey="wineDllOverrides"
-                      activeHelpKey={activeHelpKey}
-                      onToggleHelp={setActiveHelpKey}
-                      disabled={controlsReadOnly}
-                      lang={language}
-                      value={activeOptions.wineDllOverrides}
-                      placeholder={m.options.wineDllOverrides.placeholder}
-                      onChange={(val) => updateActiveOptions({ wineDllOverrides: val })}
-                      extraContent={
-                        <Focusable className="plm-chip-row plm-row-below" flow-children="horizontal">
-                          {DLL_OVERRIDE_PRESETS.map((preset) => (
-                            <DialogButton
-                              key={preset}
-                              className="plm-chip-btn"
-                              data-active={
-                                hasDllOverridePreset(activeOptions.wineDllOverrides, preset)
-                                  ? 'true'
-                                  : 'false'
-                              }
-                              disabled={controlsReadOnly}
-                              onClick={() =>
-                                updateActiveOptions({
-                                  wineDllOverrides: toggleDllOverridePreset(
-                                    activeOptions.wineDllOverrides,
-                                    preset,
-                                  ),
-                                })
-                              }
-                            >
-                              {preset}
-                            </DialogButton>
-                          ))}
-                        </Focusable>
-                      }
-                    />
-                  )}
-
-                  {activeTab === 'extras' && !isGlobalView && (
-                    <>
-                      <OptionTextRow
-                        title={m.options.extraArgs.title}
-                        flagHint={m.options.extraArgs.flagHint}
-                        helpKey="extraArgs"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        lang={language}
-                        value={extraArgs}
-                        placeholder={m.options.extraArgs.placeholder}
-                        onChange={setExtraArgs}
-                      />
-
-                      <OptionTextRow
-                        title={m.options.customPrefixArgs.title}
-                        flagHint={m.options.customPrefixArgs.flagHint}
-                        helpKey="customPrefixArgs"
-                        activeHelpKey={activeHelpKey}
-                        onToggleHelp={setActiveHelpKey}
-                        disabled={appMode === 'disabled'}
-                        lang={language}
-                        value={customPrefixArgs}
-                        placeholder={m.options.customPrefixArgs.placeholder}
-                        onChange={setCustomPrefixArgs}
-                      />
-
-                      {customGamescopeArgs.trim().length > 0 && (
-                        <div className="plm-empty-hint">
-                          {m.extrasPane.preservedGamescope}{' '}
-                          <code>{customGamescopeArgs.trim()}</code>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </>
               )}
-            </div>
-          </section>
+            </>
+          )}
         </div>
 
-        <footer className="plm-modal-footer">
+        <footer className="plm-footer">
           {!manualPreviewEdit ? (
-            <Focusable className="plm-cmd-bar" flow-children="horizontal">
-              <span className="plm-cmd-prefix">$</span>
+            <div className="plm-footer-cmd">
               <div
-                className={`plm-cmd-line ${previewValue ? '' : 'plm-cmd-line--empty'}`.trim()}
+                className={`plm-footer-cmd-text ${previewValue ? '' : 'plm-footer-cmd-text--empty'}`.trim()}
                 title={previewValue || m.footer.noOptionsTitle}
               >
                 {previewValue || m.footer.emptyCommandHint}
               </div>
-              <DialogButton
-                className="plm-cmd-btn"
+              <button
+                type="button"
+                className="plm-ghost-btn"
                 data-active={copied ? 'true' : 'false'}
                 disabled={loading}
                 onClick={handleCopyCommand}
               >
                 {copied ? m.footer.copied : m.footer.copy}
-              </DialogButton>
-              <DialogButton
-                className="plm-cmd-btn"
+              </button>
+              <button
+                type="button"
+                className="plm-ghost-btn"
                 disabled={loading}
                 onClick={() => {
                   setManualPreviewText(generatedPreview);
@@ -1653,70 +1288,107 @@ export function LaunchManagerModal({
                 }}
               >
                 {m.footer.edit}
-              </DialogButton>
-            </Focusable>
+              </button>
+            </div>
           ) : (
-            <>
-              <div className="plm-preview-head">
-                <span className="plm-preview-title">{m.footer.manualTitle}</span>
-                <Focusable className="plm-btn-group" flow-children="horizontal">
-                  <DialogButton
-                    className="plm-cmd-btn"
-                    onClick={handleApplyManualPreviewToControls}
-                  >
-                    {m.footer.applyToControls}
-                  </DialogButton>
-                  <DialogButton
-                    className="plm-cmd-btn"
-                    onClick={() => setManualPreviewEdit(false)}
-                  >
-                    {m.footer.done}
-                  </DialogButton>
-                </Focusable>
-              </div>
-              <div className="plm-text-control">
-                <TextField
-                  value={manualPreviewText}
-                  bShowClearAction
-                  tooltip={m.footer.manualPlaceholder}
-                  onChange={(e) => setManualPreviewText(e.target.value)}
-                />
-              </div>
-            </>
+            <div className="plm-footer-cmd">
+              <input
+                type="text"
+                className="plm-input"
+                value={manualPreviewText}
+                placeholder={m.footer.manualPlaceholder}
+                aria-label={m.footer.manualTitle}
+                onChange={(e) => setManualPreviewText(e.target.value)}
+              />
+              <button
+                type="button"
+                className="plm-ghost-btn"
+                data-active="true"
+                onClick={handleApplyManualPreviewToControls}
+              >
+                {m.footer.parseManual}
+              </button>
+              <button
+                type="button"
+                className="plm-ghost-btn"
+                onClick={() => setManualPreviewEdit(false)}
+              >
+                {m.footer.cancelManual}
+              </button>
+            </div>
           )}
 
-          <div className="plm-footer-actions">
-            <span className="plm-footer-meta">
-              {!isGlobalView && appMode === 'disabled'
-                ? m.footer.disabledMeta
-                : m.footer.activeOptionsCount(totalActiveCount)}
-            </span>
+          <div className="plm-footer-bar">
+            <div className="plm-footer-utils">
+              {appId && (
+                <button
+                  type="button"
+                  className="plm-ghost-btn"
+                  onClick={() => {
+                    setManualPreviewEdit(false);
+                    setViewContext(isGlobalView ? 'app' : 'global');
+                  }}
+                >
+                  {isGlobalView ? m.footer.backToGameShort : m.footer.globalProfileShort}
+                </button>
+              )}
+              {!isGlobalView && appId && (
+                <button
+                  type="button"
+                  className="plm-ghost-btn"
+                  disabled={loading || saving}
+                  onClick={handleReimportFromSteam}
+                >
+                  {m.footer.reimportShort}
+                </button>
+              )}
+              <button
+                type="button"
+                className="plm-ghost-btn"
+                disabled={loading || saving || controlsReadOnly}
+                onClick={handleReset}
+              >
+                {m.footer.resetShort}
+              </button>
+            </div>
 
-            <Focusable className="plm-btn-group" flow-children="horizontal">
+            <div className="plm-footer-actions">
               {isGlobalView && (
-                <NativeButton
-                  subtle
+                <DialogButton
+                  className="plm-footer-btn"
                   disabled={loading || saving}
                   onClick={handleApplyGlobalToAllConfigured}
                 >
                   {m.footer.syncAll(globalBoundCount)}
-                </NativeButton>
+                </DialogButton>
               )}
 
-              <NativeButton primary disabled={loading || saving} onClick={handleSave}>
+              <DialogButton
+                className="plm-footer-btn"
+                disabled={loading || saving || !isDirty}
+                onClick={handleDiscard}
+              >
+                {m.footer.discard}
+              </DialogButton>
+
+              <DialogButtonPrimary
+                className="plm-footer-btn"
+                disabled={loading || saving}
+                onClick={handleSave}
+              >
                 {saving
                   ? m.footer.applying
                   : isGlobalView
                     ? m.footer.saveGlobal
                     : m.footer.saveSteam}
-              </NativeButton>
+              </DialogButtonPrimary>
 
               {!HAS_NATIVE_MODAL_ROOT && closeModal && (
-                <NativeButton subtle onClick={closeModal}>
+                <DialogButton className="plm-footer-btn" onClick={closeModal}>
                   {m.footer.close}
-                </NativeButton>
+                </DialogButton>
               )}
-            </Focusable>
+            </div>
           </div>
         </footer>
       </div>

@@ -32,8 +32,8 @@ export default definePlugin(() => {
       <LaunchManagerModal appId={appId} initialView="app" parentWindow={sourceWindow} />,
       {
         title: 'Proton & Gamescope Launch Manager',
-        width: 940,
-        height: 760,
+        width: 960,
+        height: 680,
         parentWindow: sourceWindow,
       },
     );
@@ -43,8 +43,8 @@ export default definePlugin(() => {
     const title = getUiStrings(getCurrentLanguage()).plugin.globalWindowTitle;
     openLaunchModal(<LaunchManagerModal initialView="global" />, {
       title,
-      width: 940,
-      height: 760,
+      width: 960,
+      height: 680,
     });
   };
 
