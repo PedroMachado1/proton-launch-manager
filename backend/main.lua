@@ -2715,12 +2715,19 @@ function purge_all_data()
 		end
 	end
 
-	-- Remove only Proton Manager settings and temp scratch folder; NEVER delete installed Proton builds.
+	-- Remove only Proton Manager settings, release cache, and temp scratch folder; NEVER delete installed Proton builds.
 	local pm_settings_path = config_dir and (config_dir .. "/proton-manager.json") or nil
 	if pm_settings_path and fs.exists(pm_settings_path) then
 		local call_ok, rm_res, rm_err = pcall(fs.remove, pm_settings_path)
 		if not call_ok or rm_res == false or fs.exists(pm_settings_path) then
 			table.insert(errors, tostring(rm_err or "Failed to remove proton-manager.json"))
+		end
+	end
+	local pm_cache_path = config_dir and (config_dir .. "/proton-releases-cache.json") or nil
+	if pm_cache_path and fs.exists(pm_cache_path) then
+		local call_ok, rm_res, rm_err = pcall(fs.remove, pm_cache_path)
+		if not call_ok or rm_res == false or fs.exists(pm_cache_path) then
+			table.insert(errors, tostring(rm_err or "Failed to remove proton-releases-cache.json"))
 		end
 	end
 	if config_dir then
@@ -2751,7 +2758,9 @@ local PM_SPACE_FACTOR = 4
 local PM_STARTUP_DELAY_MS = 60 * 1000
 local PM_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 local PM_RETRY_INTERVAL_MS = 30 * 60 * 1000
-local PM_RELEASES_TTL_S = 10 * 60
+local PM_RELEASES_TTL_S = 60 * 60
+local PM_ERROR_BACKOFF_S = 5 * 60
+local PM_RATE_LIMIT_FALLBACK_S = 15 * 60
 local PM_USER_AGENT = "proton-launch-manager (Millennium plugin)"
 local PM_TICK_MS = 10
 local PM_DRAIN_MS = 8
@@ -2765,6 +2774,8 @@ local PM_CURLOPT_WRITEDATA = 10001
 local PM_CURLOPT_URL = 10002
 local PM_CURLOPT_ERRORBUFFER = 10010
 local PM_CURLOPT_USERAGENT = 10018
+local PM_CURLOPT_HTTPHEADER = 10023
+local PM_CURLOPT_HEADERDATA = 10029
 local PM_CURLOPT_LOW_SPEED_LIMIT = 19
 local PM_CURLOPT_LOW_SPEED_TIME = 20
 local PM_CURLOPT_FAILONERROR = 45
@@ -2781,6 +2792,7 @@ local PM_CURLOPT_CAINFO = 10065
 local PM_CURLOPT_CAPATH = 10097
 local PM_CURLPROTO_HTTPS = 2
 local PM_CURLE_SSL_CACERT_BADFILE = 77
+local PM_CURLINFO_RESPONSE_CODE = 0x200002
 local PM_CURLINFO_SIZE_DOWNLOAD_T = 0x600008
 local PM_CURLINFO_CONTENT_LENGTH_DOWNLOAD_T = 0x60000F
 local PM_CURLMSG_DONE = 1
@@ -2802,7 +2814,7 @@ local PM_FAMILIES = {
 		download_prefix = "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/",
 		latest_name = "GE-Proton-latest",
 		previous_name = "GE-Proton-previous",
-		full_max_pages = 2,
+		full_max_pages = 1,
 		full_per_page = 100,
 	},
 	salkim = {
@@ -2841,12 +2853,15 @@ int timerfd_settime(int fd, int flags, const plm_itimerspec *new_value, plm_itim
 
 typedef struct plm_curl plm_curl;
 typedef struct plm_curlm plm_curlm;
+typedef struct plm_curl_slist plm_curl_slist;
 typedef struct { int msg; plm_curl *easy_handle; union { void *whatever; int result; } data; } plm_curlmsg;
 plm_curl *curl_easy_init(void);
 int curl_easy_setopt(plm_curl *curl, int option, ...);
 int curl_easy_getinfo(plm_curl *curl, int info, ...);
 void curl_easy_cleanup(plm_curl *curl);
 const char *curl_easy_strerror(int code);
+plm_curl_slist *curl_slist_append(plm_curl_slist *list, const char *data);
+void curl_slist_free_all(plm_curl_slist *list);
 plm_curlm *curl_multi_init(void);
 int curl_multi_add_handle(plm_curlm *multi, plm_curl *easy);
 int curl_multi_remove_handle(plm_curlm *multi, plm_curl *easy);
@@ -2889,9 +2904,10 @@ local pm_last_result = nil
 local pm_settings = nil
 local pm_registered_cache = { stamp = nil, dir = nil, names = nil, checked = false }
 
+local pm_rate_limited_until = 0
 local pm_releases = {
-	ge = { list = {}, complete = false, fetched_at = 0, fetching = 0, error = nil, revision = 0 },
-	salkim = { list = {}, complete = false, fetched_at = 0, fetching = 0, error = nil, revision = 0 },
+	ge = { list = {}, complete = false, fetched_at = 0, last_attempt_at = 0, etag = nil, fetching = 0, error = nil, revision = 0 },
+	salkim = { list = {}, complete = false, fetched_at = 0, last_attempt_at = 0, etag = nil, fetching = 0, error = nil, revision = 0 },
 }
 
 local function pm_has_coroutines()
@@ -3314,6 +3330,208 @@ local function pm_fetch(url, is_cancelled)
 		return nil, "HTTP " .. tostring(resp.status)
 	end
 	return resp.body, nil
+end
+
+local function pm_parse_http_headers(raw)
+	if type(raw) ~= "string" or raw == "" then
+		return {}
+	end
+	local current = {}
+	for line in (raw .. "\n"):gmatch("(.-)\n") do
+		local clean = line:gsub("\r$", "")
+		if clean:match("^HTTP/%d") then
+			current = {}
+		else
+			local k, v = clean:match("^([^:]+):%s*(.-)%s*$")
+			if k and v then
+				current[k:lower()] = v
+			end
+		end
+	end
+	return current
+end
+
+local function pm_fetch_api(url, etag)
+	local clean_etag = (type(etag) == "string" and etag ~= "" and not etag:find("[\r\n]")) and etag or nil
+	local req_headers = { Accept = "application/vnd.github+json" }
+	if clean_etag then
+		req_headers["If-None-Match"] = clean_etag
+	end
+
+	local curl = pm_in_coroutine() and pm_load_curl() or nil
+	if curl then
+		local body_tmp = os.tmpname()
+		local hdr_tmp = os.tmpname()
+		local body_file = ffi.C.fopen(body_tmp, "wb")
+		local hdr_file = ffi.C.fopen(hdr_tmp, "wb")
+		local easy = body_file ~= nil and hdr_file ~= nil and curl.curl_easy_init() or nil
+		local multi = easy ~= nil and curl.curl_multi_init() or nil
+		if body_file == nil or hdr_file == nil or easy == nil or multi == nil then
+			if easy ~= nil then curl.curl_easy_cleanup(easy) end
+			if multi ~= nil then curl.curl_multi_cleanup(multi) end
+			if body_file ~= nil then ffi.C.fclose(body_file) end
+			if hdr_file ~= nil then ffi.C.fclose(hdr_file) end
+			pcall(fs.remove, body_tmp)
+			pcall(fs.remove, hdr_tmp)
+			return nil, "failed to initialize libcurl"
+		end
+
+		local slist = nil
+		slist = curl.curl_slist_append(slist, "Accept: application/vnd.github+json")
+		if clean_etag then
+			slist = curl.curl_slist_append(slist, "If-None-Match: " .. clean_etag)
+		end
+
+		local err_buf = ffi.new("char[256]")
+		local function as_long(v)
+			return ffi.cast("long", v)
+		end
+		curl.curl_easy_setopt(easy, PM_CURLOPT_URL, url)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_WRITEDATA, ffi.cast("void *", body_file))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_HEADERDATA, ffi.cast("void *", hdr_file))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_HTTPHEADER, slist)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_ERRORBUFFER, err_buf)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_USERAGENT, PM_USER_AGENT)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_FOLLOWLOCATION, as_long(1))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_MAXREDIRS, as_long(10))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_FAILONERROR, as_long(0))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_NOSIGNAL, as_long(1))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_CONNECTTIMEOUT, as_long(20))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_LOW_SPEED_LIMIT, as_long(1024))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_LOW_SPEED_TIME, as_long(30))
+		if url:sub(1, 8) == "https://" then
+			local ca_bundle = pm_find_ca_bundle()
+			if ca_bundle then
+				curl.curl_easy_setopt(easy, PM_CURLOPT_CAINFO, ca_bundle)
+				curl.curl_easy_setopt(easy, PM_CURLOPT_CAPATH, ffi.cast("void *", nil))
+			end
+		end
+		if os.getenv("PLM_TEST_ALLOW_LOCAL_URLS") ~= "1" then
+			if curl.curl_easy_setopt(easy, PM_CURLOPT_PROTOCOLS_STR, "https") ~= 0 then
+				curl.curl_easy_setopt(easy, PM_CURLOPT_PROTOCOLS, as_long(PM_CURLPROTO_HTTPS))
+			end
+			if curl.curl_easy_setopt(easy, PM_CURLOPT_REDIR_PROTOCOLS_STR, "https") ~= 0 then
+				curl.curl_easy_setopt(easy, PM_CURLOPT_REDIR_PROTOCOLS, as_long(PM_CURLPROTO_HTTPS))
+			end
+		end
+		curl.curl_multi_add_handle(multi, easy)
+
+		local running = ffi.new("int[1]")
+		local ready = ffi.new("int[1]")
+		local queued = ffi.new("int[1]")
+		local status_buf = ffi.new("long[1]")
+		local ticker_ok, ticker = pcall(pm_timer_create, PM_TICK_MS, PM_TICK_MS)
+		if not ticker_ok then
+			curl.curl_multi_remove_handle(multi, easy)
+			curl.curl_easy_cleanup(easy)
+			curl.curl_multi_cleanup(multi)
+			if slist ~= nil then curl.curl_slist_free_all(slist) end
+			ffi.C.fclose(body_file)
+			ffi.C.fclose(hdr_file)
+			pcall(fs.remove, body_tmp)
+			pcall(fs.remove, hdr_tmp)
+			return nil, "failed to create request timer: " .. tostring(ticker)
+		end
+
+		local function perform()
+			local deadline = pm_time_ms() + PM_DRAIN_MS
+			while true do
+				local status = curl.curl_multi_perform(multi, running)
+				local remaining = math.min(PM_DRAIN_MS, deadline - pm_time_ms())
+				if status == 0 and running[0] ~= 0 and remaining > 0 then
+					status = curl.curl_multi_wait(multi, nil, 0, remaining, ready)
+				end
+				if status ~= 0 then
+					return ffi.string(curl.curl_multi_strerror(status)), nil
+				end
+				if running[0] == 0 or remaining <= 0 then
+					return nil, nil
+				end
+			end
+		end
+
+		local function transfer()
+			while true do
+				local perf_err, perf_code = perform()
+				if perf_err then
+					return perf_err, perf_code, 0
+				end
+				if running[0] == 0 then
+					local msg = curl.curl_multi_info_read(multi, queued)
+					local code = -1
+					if msg ~= nil and msg.msg == PM_CURLMSG_DONE then
+						code = msg.data.result
+					end
+					if code == 0 then
+						curl.curl_easy_getinfo(easy, PM_CURLINFO_RESPONSE_CODE, status_buf)
+						return nil, 0, tonumber(status_buf[0]) or 0
+					end
+					if err_buf[0] ~= 0 then
+						return ffi.string(err_buf), code, 0
+					end
+					return ffi.string(curl.curl_easy_strerror(code)), code, 0
+				end
+				pm_wait_timer(ticker)
+			end
+		end
+
+		local ok, result, curl_code, http_status = pcall(transfer)
+		ffi.C.close(ticker)
+		curl.curl_multi_remove_handle(multi, easy)
+		curl.curl_easy_cleanup(easy)
+		curl.curl_multi_cleanup(multi)
+		if slist ~= nil then curl.curl_slist_free_all(slist) end
+		ffi.C.fclose(body_file)
+		ffi.C.fclose(hdr_file)
+		local body = (ok and result == nil) and (read_file_bytes(body_tmp) or "") or ""
+		local hdr_raw = (ok and result == nil) and (read_file_bytes(hdr_tmp) or "") or ""
+		pcall(fs.remove, body_tmp)
+		pcall(fs.remove, hdr_tmp)
+		if not ok then
+			error(result, 0)
+		end
+		if result then
+			local is_ca_err = curl_code == PM_CURLE_SSL_CACERT_BADFILE
+				or tostring(result):find("trust anchors", 1, true) ~= nil
+				or tostring(result):find("CACERT", 1, true) ~= nil
+			if is_ca_err and type(http.get) == "function" then
+				logger:warn("libcurl CA bundle error during API fetch (" .. tostring(result) .. "), falling back to Millennium http.get")
+			else
+				return nil, result
+			end
+		else
+			if http_status == 0 and url:sub(1, 7) == "file://" then
+				http_status = 200
+			end
+			return {
+				status = http_status,
+				body = body,
+				headers = pm_parse_http_headers(hdr_raw),
+			}, nil
+		end
+	end
+
+	local resp, err = http.get(url, {
+		timeout = 20,
+		follow_redirects = true,
+		verify_ssl = true,
+		user_agent = PM_USER_AGENT,
+		headers = req_headers,
+	})
+	if not resp then
+		return nil, tostring(err or "network error")
+	end
+	local norm_headers = {}
+	if type(resp.headers) == "table" then
+		for k, v in pairs(resp.headers) do
+			norm_headers[tostring(k):lower()] = tostring(v)
+		end
+	end
+	return {
+		status = tonumber(resp.status) or 0,
+		body = type(resp.body) == "string" and resp.body or "",
+		headers = norm_headers,
+	}, nil
 end
 
 local function pm_default_settings()
@@ -3816,42 +4034,130 @@ local function pm_parse_release(family, raw)
 	}
 end
 
-local function pm_describe_http_err(err)
-	local s = tostring(err or "unknown error")
-	if s:find("403", 1, true) or s:find("429", 1, true) then
-		return "GitHub API rate limit reached, try again later"
+local function pm_rate_limit_message()
+	local now = os.time()
+	if now < pm_rate_limited_until then
+		local mins = math.max(1, math.ceil((pm_rate_limited_until - now) / 60))
+		return "GitHub API rate limit reached (resets in ~" .. tostring(mins) .. " min)"
 	end
-	return "Could not reach GitHub: " .. s
+	return "GitHub API rate limit reached, try again later"
 end
 
-local function pm_fetch_releases(family, max_pages, per_page)
+local function pm_family_api_url(family)
 	local cfg = PM_FAMILIES[family]
 	local api_override = os.getenv(cfg.api_env)
 	local base_url = (api_override and api_override ~= "") and api_override or cfg.api_url
 	local sep = base_url:find("?", 1, true) and "&" or "?"
-	local releases = {}
+	return string.format("%s%sper_page=%d&page=1", base_url, sep, cfg.full_per_page)
+end
 
-	for page = 1, max_pages do
-		local url = string.format("%s%sper_page=%d&page=%d", base_url, sep, per_page, page)
-		local body, err = pm_fetch(url)
-		if not body then
-			return nil, pm_describe_http_err(err), false
-		end
-		local ok, list = pcall(json.decode, body)
-		if not ok or type(list) ~= "table" then
-			return nil, "Unexpected response from GitHub", false
-		end
-		for _, raw in ipairs(list) do
-			local rel = pm_parse_release(family, raw)
-			if rel then
-				table.insert(releases, rel)
-			end
-		end
-		if #list < per_page then
-			return releases, nil, true
+local function pm_releases_cache_path()
+	local dir, err = get_config_dir()
+	if not dir then
+		return nil, err
+	end
+	return dir .. "/proton-releases-cache.json", nil
+end
+
+local function pm_load_releases_cache()
+	local path = pm_releases_cache_path()
+	if not path or not fs.exists(path) then
+		return
+	end
+	local raw = read_file_bytes(path)
+	if not raw or raw == "" then
+		return
+	end
+	local ok, decoded = pcall(json.decode, raw)
+	if not ok or type(decoded) ~= "table" then
+		return
+	end
+	local now = os.time()
+	local reset_at = tonumber(decoded.rateLimitResetAt)
+	if reset_at and reset_at > now then
+		pm_rate_limited_until = math.floor(reset_at)
+	end
+	if type(decoded.families) ~= "table" then
+		return
+	end
+	for _, family in ipairs({ "salkim", "ge" }) do
+		local entry = decoded.families[family]
+		local st = pm_releases[family]
+		if type(entry) == "table" and entry.apiUrl == pm_family_api_url(family) and type(entry.releases) == "table" and #entry.releases > 0 then
+			st.list = entry.releases
+			st.fetched_at = tonumber(entry.fetchedAt) or 0
+			st.etag = (type(entry.etag) == "string" and entry.etag ~= "") and entry.etag or nil
+			st.complete = true
+			st.revision = st.revision + 1
 		end
 	end
-	return releases, nil, false
+end
+
+local function pm_save_releases_cache()
+	local path, err = pm_releases_cache_path()
+	if not path then
+		logger:warn("Could not resolve releases cache path: " .. tostring(err))
+		return
+	end
+	local dir = get_config_dir()
+	if dir and not fs.exists(dir) then
+		local created = fs.create_directories(dir)
+		if not created and not fs.exists(dir) then
+			logger:warn("Could not create config dir for releases cache")
+			return
+		end
+	end
+	local payload = {
+		version = 1,
+		rateLimitResetAt = pm_rate_limited_until,
+		families = {},
+	}
+	for _, family in ipairs({ "salkim", "ge" }) do
+		local st = pm_releases[family]
+		if #st.list > 0 then
+			payload.families[family] = {
+				apiUrl = pm_family_api_url(family),
+				fetchedAt = st.fetched_at,
+				etag = st.etag,
+				releases = st.list,
+			}
+		end
+	end
+	local ok, encoded = pcall(json.encode, payload)
+	if not ok or type(encoded) ~= "string" then
+		logger:warn("Failed to encode releases cache")
+		return
+	end
+	local wrote, write_err = atomic_write_file(path, encoded)
+	if not wrote then
+		logger:warn("Failed to write releases cache: " .. tostring(write_err))
+	end
+end
+
+local function pm_describe_http_err(err)
+	local s = tostring(err or "unknown error")
+	if s:find("403", 1, true) or s:find("429", 1, true) then
+		return pm_rate_limit_message()
+	end
+	return "Could not reach GitHub: " .. s
+end
+
+local function pm_record_rate_limit(headers)
+	local now = os.time()
+	local reset_at = tonumber(headers and headers["x-ratelimit-reset"])
+	if reset_at and reset_at > now then
+		reset_at = math.min(math.floor(reset_at) + 5, now + 5400)
+	else
+		local retry_after = tonumber(headers and headers["retry-after"])
+		if retry_after and retry_after > 0 then
+			reset_at = math.min(now + math.ceil(retry_after), now + 5400)
+		else
+			reset_at = now + PM_RATE_LIMIT_FALLBACK_S
+		end
+	end
+	if reset_at > pm_rate_limited_until then
+		pm_rate_limited_until = reset_at
+	end
 end
 
 local function pm_newest_release(family, list, variant)
@@ -3885,44 +4191,87 @@ local function pm_newest_release(family, list, variant)
 	return fallback
 end
 
-local function pm_load_releases(family, complete, counted)
+local function pm_load_releases(family, _complete, counted)
 	local state = pm_releases[family]
 	if not state then
 		return nil, "Unknown family"
 	end
-	local cfg = PM_FAMILIES[family]
 	if not counted then
 		state.fetching = state.fetching + 1
 	end
-	local max_pages = complete and cfg.full_max_pages or 1
-	local per_page = complete and cfg.full_per_page or 10
-	local ok, list, err, is_complete = pcall(pm_fetch_releases, family, max_pages, per_page)
-	state.fetching = math.max(0, state.fetching - 1)
-	if not ok then
-		list, err = nil, tostring(list)
+	if os.time() < pm_rate_limited_until then
+		state.fetching = math.max(0, state.fetching - 1)
+		state.error = pm_rate_limit_message()
+		return nil, state.error
 	end
-	if not list then
-		state.error = tostring(err or "Failed to load releases")
+	state.last_attempt_at = os.time()
+	local url = pm_family_api_url(family)
+	local send_etag = (#state.list > 0) and state.etag or nil
+	local call_ok, res, err = pcall(pm_fetch_api, url, send_etag)
+	state.fetching = math.max(0, state.fetching - 1)
+	if not call_ok then
+		res, err = nil, tostring(res)
+	end
+	if not res then
+		state.error = pm_describe_http_err(err)
 		logger:warn("Fetching " .. family .. " releases failed: " .. state.error)
 		return nil, state.error
 	end
-	state.error = nil
-	if complete then
+
+	local now = os.time()
+	if res.status == 304 and #state.list > 0 then
+		state.fetched_at = now
 		state.complete = true
-	else
-		local fetched = {}
-		for _, rel in ipairs(list) do
-			fetched[rel.tag] = true
+		state.error = nil
+		if res.headers["etag"] and res.headers["etag"] ~= "" then
+			state.etag = res.headers["etag"]
 		end
-		for _, rel in ipairs(state.list) do
-			if not fetched[rel.tag] then
-				table.insert(list, rel)
-			end
+		pm_save_releases_cache()
+		return pm_newest_release(family), nil
+	end
+
+	if res.status == 403 or res.status == 429 then
+		pm_record_rate_limit(res.headers)
+		pm_save_releases_cache()
+		state.error = pm_rate_limit_message()
+		logger:warn("Fetching " .. family .. " releases hit rate limit: " .. state.error)
+		return nil, state.error
+	end
+
+	if res.status ~= 200 then
+		state.error = pm_describe_http_err("HTTP " .. tostring(res.status))
+		logger:warn("Fetching " .. family .. " releases failed: " .. state.error)
+		return nil, state.error
+	end
+
+	local ok, raw_list = pcall(json.decode, res.body)
+	if not ok or type(raw_list) ~= "table" then
+		state.error = "Unexpected response from GitHub"
+		logger:warn("Fetching " .. family .. " releases failed: " .. state.error)
+		return nil, state.error
+	end
+	local parsed = {}
+	for _, raw in ipairs(raw_list) do
+		local rel = pm_parse_release(family, raw)
+		if rel then
+			table.insert(parsed, rel)
 		end
 	end
-	state.list = list
-	state.fetched_at = os.time()
+	state.list = parsed
+	state.complete = true
+	state.fetched_at = now
+	if res.headers["etag"] and res.headers["etag"] ~= "" then
+		state.etag = res.headers["etag"]
+	end
+	state.error = nil
 	state.revision = state.revision + 1
+	if tonumber(res.headers["x-ratelimit-remaining"]) == 0 then
+		local reset_at = tonumber(res.headers["x-ratelimit-reset"])
+		if reset_at and reset_at > now then
+			pm_record_rate_limit(res.headers)
+		end
+	end
+	pm_save_releases_cache()
 	return pm_newest_release(family), nil
 end
 
@@ -4490,16 +4839,22 @@ local function pm_check_latest(family, reuse_fresh)
 	if pm_pending("remove", fam.latest_name) or pm_pending("remove", fam.previous_name) then
 		return PM_CHECK_INTERVAL_MS
 	end
+	if os.time() < pm_rate_limited_until then
+		return math.min(PM_CHECK_INTERVAL_MS, math.max(60 * 1000, (pm_rate_limited_until - os.time()) * 1000))
+	end
 	local st = pm_releases[family]
 	local target = nil
-	if reuse_fresh and #st.list > 0 and (os.time() - st.fetched_at) < PM_RELEASES_TTL_S then
+	if reuse_fresh and st.complete and #st.list > 0 and (os.time() - st.fetched_at) < PM_RELEASES_TTL_S then
 		target = pm_newest_release(family)
 	elseif st.fetching > 0 then
 		return PM_RETRY_INTERVAL_MS
 	else
-		target = pm_load_releases(family, false, false)
+		target = pm_load_releases(family, true, false)
 	end
 	if not target then
+		if os.time() < pm_rate_limited_until then
+			return math.min(PM_CHECK_INTERVAL_MS, math.max(60 * 1000, (pm_rate_limited_until - os.time()) * 1000))
+		end
 		return PM_RETRY_INTERVAL_MS
 	end
 	local _, _, _, outdated = pm_latest_info(family, pm_list_tools())
@@ -4522,7 +4877,7 @@ local function pm_auto_update_loop()
 			if pm_unloaded then
 				return
 			end
-			local ok, delay = pcall(pm_check_latest, family, false)
+			local ok, delay = pcall(pm_check_latest, family, true)
 			if not ok then
 				log_error("Proton update check failed (" .. family .. "): " .. tostring(delay))
 				next_delay = math.min(next_delay, PM_RETRY_INTERVAL_MS)
@@ -4544,6 +4899,7 @@ local function pm_start()
 	pm_unloaded = false
 	pm_started = true
 	pm_settings = pm_load_settings()
+	pm_load_releases_cache()
 	pm_enqueue("cleanup", "salkim", "cleanup", nil, function()
 		pm_clean_work_dir()
 		return true
@@ -4679,10 +5035,19 @@ function refresh_proton_releases(payload_json)
 	end
 
 	local started = false
+	local now = os.time()
+	if now < pm_rate_limited_until then
+		local msg = pm_rate_limit_message()
+		for _, family in ipairs(targets) do
+			pm_releases[family].error = msg
+		end
+		return { ok = true, started = false }
+	end
 	for _, family in ipairs(targets) do
 		local st = pm_releases[family]
-		local stale = (not st.complete) or ((os.time() - st.fetched_at) >= PM_RELEASES_TTL_S)
-		if st.fetching == 0 and (force or stale) then
+		local fresh = st.complete and #st.list > 0 and (now - st.fetched_at) < PM_RELEASES_TTL_S
+		local in_backoff = st.last_attempt_at > 0 and (now - st.last_attempt_at) < PM_ERROR_BACKOFF_S
+		if st.fetching == 0 and (force or (not fresh and not in_backoff)) then
 			st.fetching = st.fetching + 1
 			local ok_spawn, spawn_err = pm_spawn("refresh " .. family .. " releases", pm_load_releases, family, true, true)
 			if ok_spawn then
@@ -4895,6 +5260,17 @@ end
 
 pm_hooks.on_purge = function()
 	pm_settings = nil
+	pm_rate_limited_until = 0
+	for _, family in ipairs({ "salkim", "ge" }) do
+		local st = pm_releases[family]
+		st.list = {}
+		st.complete = false
+		st.fetched_at = 0
+		st.last_attempt_at = 0
+		st.etag = nil
+		st.error = nil
+		st.revision = st.revision + 1
+	end
 	local kept = {}
 	for _, op in ipairs(pm_queue) do
 		if op.internal then

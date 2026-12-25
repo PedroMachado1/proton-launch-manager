@@ -193,12 +193,15 @@ export function ProtonManagerPane({
       setState(nextState);
       setBackendError(nextError);
     });
-    void triggerProtonReleasesRefresh('all', false);
     return () => {
       unsubscribe();
       releasePoll();
     };
   }, []);
+
+  useEffect(() => {
+    void triggerProtonReleasesRefresh(activeFamily, false);
+  }, [activeFamily]);
 
   const salkimRev = state?.families?.salkim?.releasesRevision ?? 0;
   const geRev = state?.families?.ge?.releasesRevision ?? 0;

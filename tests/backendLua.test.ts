@@ -2298,12 +2298,12 @@ assert(events[1] == "info_loaded" and events[2] == "ready", "ready must be calle
 -- 2) compat_log.txt with interleaved line still recognizes GE-Proton11-01-x86_64 (no false restartRequired)
 assert(backend.get_proton_manager_state().restartRequired == false, "interleaved compat_log line must not trigger false restartRequired")
 
--- 3) Cache TTL respected even when GE returns 100 items on both pages (200 total)
+-- 3) Cache TTL respected even when GE returns 100 items on page 1 (single-page fetch)
 backend.update_proton_settings({ geArch = "x86_64", salkimVariant = "x86_64_wow64" })
 local ref1 = backend.refresh_proton_releases({ family = "ge", force = false })
-assert(ref1.ok == true and ref1.started == true and ge_api_calls == 2)
+assert(ref1.ok == true and ref1.started == true and ge_api_calls == 1)
 local ref2 = backend.refresh_proton_releases({ family = "ge", force = false })
-assert(ref2.ok == true and ref2.started == false and ge_api_calls == 2, "TTL must prevent refetch within 10m even with 200 releases")
+assert(ref2.ok == true and ref2.started == false and ge_api_calls == 1, "TTL must prevent refetch within 1h even with 100 releases")
 
 -- 4) Versioned archive impersonating GE-Proton-latest is rejected
 backend.install_proton_release({ family = "ge", tag = "GE-Proton11-99-spoof" })
@@ -2436,13 +2436,14 @@ print("return " + emit(json.loads(sys.stdin.read())))
   end,
 }
 local watchers, ready_q = {}, {}
-local function pump(max_steps)
+local function pump(max_steps, done_fn)
   for _ = 1, max_steps do
     while #ready_q > 0 do
       local co = table.remove(ready_q, 1)
       local ok, err = coroutine.resume(co)
       assert(ok, "coroutine error: " .. tostring(err))
     end
+    if done_fn and done_fn() then break end
     if #watchers == 0 then break end
     local fds = ffi.new("struct pollfd[?]", #watchers)
     for i, w in ipairs(watchers) do fds[i - 1].fd = w.fd; fds[i - 1].events = 1; fds[i - 1].revents = 0 end
@@ -2453,6 +2454,12 @@ local function pump(max_steps)
     end
     watchers = rem
   end
+end
+local function wait_idle(backend, family)
+  pump(400, function()
+    local s = backend.get_proton_manager_state()
+    return not s.families[family].releasesLoading
+  end)
 end
 
 package.preload["millennium"] = function()
@@ -2489,6 +2496,344 @@ assert(st.families.salkim.latest ~= nil, "expected live HTTPS release after CA b
         CURL_CA_BUNDLE: fakeNotPem,
         SSL_CERT_FILE: path.join(tmpRoot, 'also-missing.pem'),
       },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua Proton Manager: cache em disco, ETag/304 (libcurl real e http.get), cooldown 403/X-RateLimit-Reset e backoff', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-pm-cache-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const configRoot = path.join(tmpRoot, 'config');
+    const steamRoot = path.join(tmpRoot, 'steam');
+    const compatDir = path.join(steamRoot, 'compatibilitytools.d');
+    const fakeProc = path.join(tmpRoot, 'proc');
+    fs.mkdirSync(compatDir, { recursive: true });
+    fs.mkdirSync(fakeProc, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(configRoot, { recursive: true });
+
+    const pyScript = `
+import http.server, json, os, socketserver, subprocess, sys, threading, time
+
+state = {"salkim_200": 0, "salkim_304": 0, "rate_hits": 0, "err_hits": 0, "ge_hits": 0, "last_inm": ""}
+reset_at = int(time.time()) + 1200
+
+salkim_payload = json.dumps([
+    {
+        "tag_name": "wineland-11.0-20261222",
+        "published_at": "2026-12-22T00:00:00Z",
+        "prerelease": False,
+        "draft": False,
+        "assets": [
+            {
+                "name": "proton-wineland-11.0-20261222-x86_64_v3.tar.xz",
+                "browser_download_url": "https://github.com/nanomatters/proton-salkim/releases/download/wineland-11.0-20261222/proton-wineland-11.0-20261222-x86_64_v3.tar.xz",
+                "size": 123456789,
+            }
+        ],
+    }
+]).encode("utf-8")
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+    def do_GET(self):
+        inm = self.headers.get("If-None-Match", "")
+        if self.path.startswith("/salkim"):
+            state["last_inm"] = inm
+            if inm == 'W/"salkim-v1"':
+                state["salkim_304"] += 1
+                self.send_response(304)
+                self.send_header("ETag", 'W/"salkim-v1"')
+                self.end_headers()
+                return
+            state["salkim_200"] += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("ETag", 'W/"salkim-v1"')
+            self.send_header("X-RateLimit-Remaining", "58")
+            self.send_header("X-RateLimit-Reset", str(int(time.time()) + 3600))
+            self.send_header("Content-Length", str(len(salkim_payload)))
+            self.end_headers()
+            self.wfile.write(salkim_payload)
+            return
+        if self.path.startswith("/ge"):
+            state["ge_hits"] += 1
+            body = b"[]"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/rate-limit"):
+            state["rate_hits"] += 1
+            body = b'{"message":"API rate limit exceeded"}'
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("X-RateLimit-Remaining", "0")
+            self.send_header("X-RateLimit-Reset", str(reset_at))
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/server-error"):
+            state["err_hits"] += 1
+            body = b'{"message":"Internal error"}'
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+class ReusableServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+
+srv = ReusableServer(("127.0.0.1", 0), Handler)
+port = srv.server_address[1]
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+
+base_env = dict(os.environ)
+base_env.update({
+    "HOME": sys.argv[2],
+    "XDG_CONFIG_HOME": sys.argv[3],
+    "PLM_TEST_ALLOW_LOCAL_URLS": "1",
+    "PLM_TEST_PROC_DIR": sys.argv[5],
+    "PLM_TEST_SALKIM_API": f"http://127.0.0.1:{port}/salkim",
+    "PLM_TEST_GE_API": f"http://127.0.0.1:{port}/ge",
+})
+
+lua_template = r'''
+local ffi = require("ffi")
+ffi.cdef [[
+struct pollfd { int fd; short events; short revents; };
+int poll(struct pollfd *fds, unsigned long nfds, int timeout);
+]]
+local backend_path = __BACKEND_PATH__
+local steam_root = __STEAM_ROOT__
+local mode = __MODE__
+local sh_q = function(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+local function exists(p) local _, c = utils_mod.exec("test -e " .. sh_q(p)); return c == 0 end
+local function is_dir(p) local _, c = utils_mod.exec("test -d " .. sh_q(p)); return c == 0 end
+local function is_file(p) local _, c = utils_mod.exec("test -f " .. sh_q(p)); return c == 0 end
+local fs_mod = {
+  exists = exists, is_directory = is_dir, is_file = is_file,
+  create_directories = function(p) local _, c = utils_mod.exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = utils_mod.exec("rm -rf " .. sh_q(p)); return c == 0 and 1 or nil end,
+  rename = function(a, b) return os.rename(a, b) end,
+  canonical = function(p) local out, c = utils_mod.exec("readlink -f " .. sh_q(p)); return c == 0 and (out:gsub("%s+$", "")) or p end,
+  list = function(p)
+    local out, c = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil end
+    local items = {}
+    for name in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. name
+      table.insert(items, { name = name, path = full, is_file = is_file(full), is_directory = is_dir(full) })
+    end
+    return items
+  end,
+}
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local tv = type(v)
+      if tv == "string" then
+        return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r") .. '"'
+      elseif tv == "number" or tv == "boolean" then return tostring(v)
+      elseif tv == "table" then
+        local is_arr = (#v > 0)
+        if is_arr then
+          local p = {} for i = 1, #v do p[i] = ser(v[i]) end return "[" .. table.concat(p, ",") .. "]"
+        else
+          local p = {} for k, val in pairs(v) do table.insert(p, ser(tostring(k)) .. ":" .. ser(val)) end return "{" .. table.concat(p, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([=[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]=])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb")) f:write(str) f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+local watchers, ready_q = {}, {}
+local function pump(max_steps, done_fn)
+  for _ = 1, max_steps do
+    while #ready_q > 0 do
+      local co = table.remove(ready_q, 1)
+      local ok, err = coroutine.resume(co)
+      assert(ok, "coroutine error: " .. tostring(err))
+    end
+    if done_fn and done_fn() then break end
+    if #watchers == 0 then break end
+    local fds = ffi.new("struct pollfd[?]", #watchers)
+    for i, w in ipairs(watchers) do fds[i - 1].fd = w.fd; fds[i - 1].events = 1; fds[i - 1].revents = 0 end
+    assert(ffi.C.poll(fds, #watchers, 1000) >= 0)
+    local rem = {}
+    for i, w in ipairs(watchers) do
+      if fds[i - 1].revents ~= 0 then table.insert(ready_q, w.co) else table.insert(rem, w) end
+    end
+    watchers = rem
+  end
+end
+local function wait_idle(backend, family)
+  pump(400, function()
+    local s = backend.get_proton_manager_state()
+    return not s.families[family].releasesLoading
+  end)
+end
+package.preload["millennium"] = function()
+  return {
+    version = function() return "3.0.0" end,
+    steam_path = function() return steam_root end,
+    ready = function() end,
+    start_coroutine = function(co) table.insert(ready_q, co) end,
+    yield_readable = function(fd) table.insert(watchers, { fd = fd, co = coroutine.running() }); coroutine.yield() end,
+  }
+end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return { get = function() return nil, "must use libcurl" end, download = function() return nil, "must use libcurl" end } end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end, error = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local cache_file = __CACHE_FILE__
+local backend = dofile(backend_path)
+backend.on_load()
+
+if mode == "first_fetch" then
+  local r = backend.refresh_proton_releases({ family = "salkim", force = false })
+  assert(r.ok == true and r.started == true, "first refresh must start")
+  wait_idle(backend, "salkim")
+  local st = backend.get_proton_manager_state()
+  assert(st.families.salkim.releasesError == nil, "unexpected err: " .. tostring(st.families.salkim.releasesError))
+  assert(st.families.salkim.latest and st.families.salkim.latest.tag == "wineland-11.0-20261222")
+  assert(exists(cache_file), "proton-releases-cache.json must be written")
+elseif mode == "restart_and_304" then
+  local st0 = backend.get_proton_manager_state()
+  assert(st0.families.salkim.latest and st0.families.salkim.latest.tag == "wineland-11.0-20261222", "disk cache must hydrate before refresh")
+  local r0 = backend.refresh_proton_releases({ family = "salkim", force = false })
+  assert(r0.ok == true and r0.started == false, "fresh disk cache must prevent refetch")
+  local r1 = backend.refresh_proton_releases({ family = "salkim", force = true })
+  assert(r1.ok == true and r1.started == true, "force refresh must revalidate with ETag")
+  wait_idle(backend, "salkim")
+  local st1 = backend.get_proton_manager_state()
+  assert(st1.families.salkim.releasesError == nil, "304 must succeed without error: " .. tostring(st1.families.salkim.releasesError))
+  assert(st1.families.salkim.latest and st1.families.salkim.latest.tag == "wineland-11.0-20261222", "304 must keep cached releases")
+elseif mode == "rate_limit" then
+  local r = backend.refresh_proton_releases({ family = "salkim", force = true })
+  assert(r.ok == true and r.started == true)
+  wait_idle(backend, "salkim")
+  local st = backend.get_proton_manager_state()
+  assert(st.families.salkim.releasesError and st.families.salkim.releasesError:find("rate limit", 1, true), "expected rate limit error, got: " .. tostring(st.families.salkim.releasesError))
+  assert(st.families.salkim.releasesError:find("min", 1, true), "expected reset time in minutes, got: " .. tostring(st.families.salkim.releasesError))
+  local r2 = backend.refresh_proton_releases({ family = "salkim", force = true })
+  local r3 = backend.refresh_proton_releases({ family = "ge", force = true })
+  assert(r2.started == false and r3.started == false, "cooldown must block both salkim and ge even with force=true")
+elseif mode == "rate_limit_persisted" then
+  local r = backend.refresh_proton_releases({ family = "ge", force = true })
+  assert(r.ok == true and r.started == false, "persisted cooldown must block after restart")
+  local st = backend.get_proton_manager_state()
+  assert(st.families.ge.releasesError and st.families.ge.releasesError:find("rate limit", 1, true))
+elseif mode == "server_error_backoff" then
+  local r1 = backend.refresh_proton_releases({ family = "salkim", force = false })
+  assert(r1.ok == true and r1.started == true)
+  wait_idle(backend, "salkim")
+  local st = backend.get_proton_manager_state()
+  assert(st.families.salkim.releasesError ~= nil)
+  local r2 = backend.refresh_proton_releases({ family = "salkim", force = false })
+  assert(r2.ok == true and r2.started == false, "500 must enter error backoff for force=false")
+  local r3 = backend.refresh_proton_releases({ family = "salkim", force = true })
+  assert(r3.ok == true and r3.started == true, "force=true must bypass 500 error backoff")
+  wait_idle(backend, "salkim")
+elseif mode == "purge_cache" then
+  assert(exists(cache_file), "cache file must exist before purge")
+  local res = backend.purge_all_data()
+  assert(res.ok == true)
+  assert(not exists(cache_file), "purge_all_data must remove proton-releases-cache.json")
+  local st = backend.get_proton_manager_state()
+  assert(st.families.salkim.latest == nil, "in-memory cache must reset on purge")
+  assert(st.families.salkim.releasesError == nil)
+end
+'''
+
+def run_mode(mode, extra_env=None):
+    env = dict(base_env)
+    if extra_env:
+        env.update(extra_env)
+    cache_file = os.path.join(sys.argv[3], "millennium", "plugins", "launch-manager", "proton-releases-cache.json")
+    code = (lua_template
+        .replace("__BACKEND_PATH__", json.dumps(sys.argv[1]))
+        .replace("__STEAM_ROOT__", json.dumps(sys.argv[4]))
+        .replace("__CACHE_FILE__", json.dumps(cache_file))
+        .replace("__MODE__", json.dumps(mode)))
+    proc = subprocess.run(["luajit", "-e", code], env=env, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise AssertionError(f"mode={mode} failed:\\nSTDOUT:{proc.stdout}\\nSTDERR:{proc.stderr}")
+
+try:
+    run_mode("first_fetch")
+    assert state["salkim_200"] == 1 and state["salkim_304"] == 0, state
+
+    run_mode("restart_and_304")
+    assert state["salkim_200"] == 1 and state["salkim_304"] == 1, state
+    assert state["last_inm"] == 'W/"salkim-v1"', state
+
+    run_mode("rate_limit", {"PLM_TEST_SALKIM_API": f"http://127.0.0.1:{port}/rate-limit"})
+    assert state["rate_hits"] == 1 and state["ge_hits"] == 0, state
+
+    run_mode("rate_limit_persisted", {"PLM_TEST_SALKIM_API": f"http://127.0.0.1:{port}/rate-limit"})
+    assert state["rate_hits"] == 1 and state["ge_hits"] == 0, state
+
+    run_mode("purge_cache")
+
+    run_mode("server_error_backoff", {"PLM_TEST_SALKIM_API": f"http://127.0.0.1:{port}/server-error"})
+    assert state["err_hits"] == 2, state
+finally:
+    srv.shutdown()
+`;
+
+    execFileSync('python3', ['-c', pyScript, BACKEND_PATH, homeDir, configRoot, steamRoot, fakeProc], {
       stdio: 'pipe',
     });
   } finally {
