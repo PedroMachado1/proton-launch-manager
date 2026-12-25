@@ -3,6 +3,7 @@ import {
   createDefaultLaunchOptions,
   type CommandExtras,
   type LaunchOptionsConfig,
+  type OptiScalerMode,
   type OptionSectionId,
 } from './types';
 
@@ -20,13 +21,15 @@ export function formatEnvValue(raw: string): string {
   return `"${escaped}"`;
 }
 
-const ANR_CONFIG_KEYS = new Set([
-  'framegen.fginput',
-  'framegen.fgnvngxreplacement',
-  'framegen.disablehudless',
-]);
+function extractConfigKey(entry: string): string {
+  const eqIdx = entry.indexOf('=');
+  return eqIdx > 0 ? entry.slice(0, eqIdx).trim().toLowerCase() : '';
+}
 
-function mergeCustomOptiscalerConfig(customPrefix: string): {
+function mergeCustomOptiscalerConfig(
+  customPrefix: string,
+  managedKeys: Set<string>,
+): {
   remainingCustomPrefix: string;
   extraEntries: string[];
 } {
@@ -42,9 +45,8 @@ function mergeCustomOptiscalerConfig(customPrefix: string): {
     if (val.startsWith('PROTON_OPTISCALER_CONFIG=')) {
       const cfg = val.slice('PROTON_OPTISCALER_CONFIG='.length);
       for (const entry of cfg.split(';').map((part) => part.trim()).filter(Boolean)) {
-        const eqIdx = entry.indexOf('=');
-        const keyLower = eqIdx > 0 ? entry.slice(0, eqIdx).trim().toLowerCase() : '';
-        if (!ANR_CONFIG_KEYS.has(keyLower)) {
+        const keyLower = extractConfigKey(entry);
+        if (!keyLower || !managedKeys.has(keyLower)) {
           extraEntries.push(entry);
         }
       }
@@ -115,7 +117,96 @@ export function buildProtonHudValue(options: LaunchOptionsConfig): string | null
 }
 
 export const ANR_OPTISCALER_CONFIG =
-  'FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false';
+  'FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false';
+
+export function requiresOptiscalerNightly(options: LaunchOptionsConfig): boolean {
+  return (
+    options.protonUseAnrFg ||
+    options.optiscalerFgInput === 'NvngxFG' ||
+    options.optiscalerFgInput === 'XeFG' ||
+    (options.optiscalerFgInput !== '' && options.optiscalerFgOutput === 'DLSSG')
+  );
+}
+
+export function resolveEffectiveOptiscalerMode(options: LaunchOptionsConfig): OptiScalerMode {
+  if (options.protonUseAnrFg) return 'nightly';
+  if (options.protonUseOptiscaler === '') return '';
+  if (requiresOptiscalerNightly(options)) return 'nightly';
+  return options.protonUseOptiscaler;
+}
+
+export function buildOptiscalerConfigEntries(options: LaunchOptionsConfig): string[] {
+  if (resolveEffectiveOptiscalerMode(options) === '') return [];
+
+  const entries: string[] = [];
+  const usedKeys = new Set<string>();
+
+  const pushEntry = (entry: string) => {
+    const keyLower = extractConfigKey(entry);
+    if (keyLower) usedKeys.add(keyLower);
+    entries.push(entry);
+  };
+
+  if (options.optiscalerUpscaler !== '') {
+    const u = options.optiscalerUpscaler;
+    pushEntry(`Upscalers.Dx12Upscaler=${u}`);
+    pushEntry(`Upscalers.VulkanUpscaler=${u}`);
+    pushEntry(`Upscalers.Dx11Upscaler=${u}`);
+  }
+
+  const effectiveFgInput =
+    options.optiscalerFgInput || (options.protonUseAnrFg ? 'NvngxFG' : '');
+  if (effectiveFgInput) {
+    pushEntry(`FrameGen.FGInput=${effectiveFgInput}`);
+  }
+
+  if (
+    effectiveFgInput &&
+    effectiveFgInput !== 'NvngxFG' &&
+    options.optiscalerFgOutput !== ''
+  ) {
+    pushEntry(`FrameGen.FGOutput=${options.optiscalerFgOutput}`);
+  }
+
+  if (options.protonUseAnrFg) {
+    pushEntry('FrameGen.FGNvngxReplacement=Apex Neural Rendering FG');
+  }
+
+  if (effectiveFgInput && effectiveFgInput !== 'NvngxFG' && options.optiscalerFgEnabled) {
+    pushEntry('FrameGen.Enabled=true');
+  }
+
+  const effectiveDisableHudless =
+    options.optiscalerDisableHudless ||
+    (options.protonUseAnrFg && options.optiscalerFgInput === '' ? 'false' : '');
+  if (effectiveDisableHudless && (effectiveFgInput !== '' || options.protonUseAnrFg)) {
+    pushEntry(`FrameGen.DisableHudless=${effectiveDisableHudless}`);
+  }
+
+  if (effectiveFgInput === 'Upscaler' && options.optiscalerHudFix) {
+    pushEntry('OptiFG.HUDFix=true');
+  }
+
+  if (options.optiscalerShowFps) {
+    pushEntry('Menu.ShowFps=true');
+  }
+
+  if (options.optiscalerDisableOverlay) {
+    pushEntry('Menu.OverlayMenu=false');
+  }
+
+  const rawExtras = sanitizeSingleLine(options.optiscalerExtraConfig);
+  if (rawExtras) {
+    for (const part of rawExtras.split(';').map((p) => p.trim()).filter(Boolean)) {
+      const keyLower = extractConfigKey(part);
+      if (keyLower && usedKeys.has(keyLower)) continue;
+      if (keyLower) usedKeys.add(keyLower);
+      entries.push(part);
+    }
+  }
+
+  return entries;
+}
 
 export function buildEnvTokens(options: LaunchOptionsConfig): string[] {
   const tokens: string[] = [];
@@ -130,11 +221,13 @@ export function buildEnvTokens(options: LaunchOptionsConfig): string[] {
     tokens.push(`PROTON_HUD=${hudValue}`);
   }
 
-  if (options.protonUseAnrFg) {
-    tokens.push('PROTON_USE_OPTISCALER=nightly');
-    tokens.push(`PROTON_OPTISCALER_CONFIG=${formatEnvValue(ANR_OPTISCALER_CONFIG)}`);
-  } else if (options.protonUseOptiscaler) {
-    tokens.push(`PROTON_USE_OPTISCALER=${options.protonUseOptiscaler}`);
+  const optiMode = resolveEffectiveOptiscalerMode(options);
+  if (optiMode !== '') {
+    tokens.push(`PROTON_USE_OPTISCALER=${optiMode}`);
+    const optiEntries = buildOptiscalerConfigEntries(options);
+    if (optiEntries.length > 0) {
+      tokens.push(`PROTON_OPTISCALER_CONFIG=${formatEnvValue(optiEntries.join(';'))}`);
+    }
   }
   if (options.protonDxvkLowLatency) {
     tokens.push('PROTON_DXVK_LOWLATENCY=1');
@@ -280,14 +373,26 @@ export function buildLaunchPrefix(
   let customPrefix = sanitizeSingleLine(extras.customPrefixArgs ?? '');
   const envTokens = buildEnvTokens(options);
 
-  if (options.protonUseAnrFg && customPrefix) {
-    const merged = mergeCustomOptiscalerConfig(customPrefix);
+  if (resolveEffectiveOptiscalerMode(options) !== '' && customPrefix) {
+    const managedEntries = buildOptiscalerConfigEntries(options);
+    const managedKeys = new Set(managedEntries.map(extractConfigKey).filter(Boolean));
+    const merged = mergeCustomOptiscalerConfig(customPrefix, managedKeys);
     if (merged.extraEntries.length > 0 || merged.remainingCustomPrefix !== customPrefix) {
       customPrefix = merged.remainingCustomPrefix;
-      const mergedCfg = [...merged.extraEntries, ANR_OPTISCALER_CONFIG].join(';');
-      const idx = envTokens.findIndex((tok) => tok.startsWith('PROTON_OPTISCALER_CONFIG='));
-      if (idx >= 0) {
-        envTokens[idx] = `PROTON_OPTISCALER_CONFIG=${formatEnvValue(mergedCfg)}`;
+      const allEntries = [...managedEntries, ...merged.extraEntries];
+      if (allEntries.length > 0) {
+        const mergedToken = `PROTON_OPTISCALER_CONFIG=${formatEnvValue(allEntries.join(';'))}`;
+        const cfgIdx = envTokens.findIndex((tok) => tok.startsWith('PROTON_OPTISCALER_CONFIG='));
+        if (cfgIdx >= 0) {
+          envTokens[cfgIdx] = mergedToken;
+        } else {
+          const optiIdx = envTokens.findIndex((tok) => tok.startsWith('PROTON_USE_OPTISCALER='));
+          if (optiIdx >= 0) {
+            envTokens.splice(optiIdx + 1, 0, mergedToken);
+          } else {
+            envTokens.push(mergedToken);
+          }
+        }
       }
     }
   }
@@ -328,26 +433,51 @@ export function countActiveOptionsBySection(
   options: LaunchOptionsConfig,
 ): Record<OptionSectionId, number> {
   let salkim = 0;
-  if (options.protonUpscalerUpgrade) salkim++;
-  if (options.protonUpscalerInfo) salkim++;
   if (options.protonRadv) salkim++;
-  if (options.protonHudLevel) salkim++;
-  if (options.protonUseAnrFg || options.protonUseOptiscaler) salkim++;
-  if (options.protonUseAnrFg) salkim++;
+  if (options.protonHudLevel) {
+    salkim++;
+    if (options.protonHudHide) salkim++;
+    if (options.protonHudGraphs) salkim++;
+  }
   if (options.protonDxvkLowLatency) salkim++;
   if (sanitizeSingleLine(options.waylandPrimaryMonitor)) salkim++;
   if (options.disableWayland) salkim++;
   if (options.disablePipewire) salkim++;
 
+  let optiscaler = 0;
+  const optiActive = resolveEffectiveOptiscalerMode(options) !== '';
+  if (optiActive) {
+    optiscaler++;
+    if (options.optiscalerUpscaler !== '') optiscaler++;
+    if (options.optiscalerFgInput !== '') optiscaler++;
+    if (options.optiscalerFgInput !== '' && options.optiscalerFgInput !== 'NvngxFG') {
+      if (options.optiscalerFgOutput !== '') optiscaler++;
+      if (options.optiscalerFgEnabled) optiscaler++;
+    }
+    if (options.optiscalerFgInput === 'Upscaler' && options.optiscalerHudFix) optiscaler++;
+    if (
+      (options.optiscalerFgInput !== '' || options.protonUseAnrFg) &&
+      options.optiscalerDisableHudless !== ''
+    ) {
+      optiscaler++;
+    }
+    if (options.optiscalerShowFps) optiscaler++;
+    if (options.optiscalerDisableOverlay) optiscaler++;
+    if (sanitizeSingleLine(options.optiscalerExtraConfig)) optiscaler++;
+  }
+  if (options.protonUseAnrFg) optiscaler++;
+  if (options.protonUpscalerUpgrade) optiscaler++;
+  if (options.protonUpscalerInfo) optiscaler++;
+  if (options.protonFsr4Rdna3Upgrade) optiscaler++;
+  else if (options.protonFsr4Upgrade) optiscaler++;
+  if (options.protonMlfgUpgrade) optiscaler++;
+  if (options.protonXessUpgrade) optiscaler++;
+  if (options.protonEnableNvapi) optiscaler++;
+  if (options.protonDlssUpgrade) optiscaler++;
+  if (options.protonEnableNgxUpdater) optiscaler++;
+  if (options.protonDlssIndicator) optiscaler++;
+
   let proton = 0;
-  if (options.protonFsr4Rdna3Upgrade) proton++;
-  else if (options.protonFsr4Upgrade) proton++;
-  if (options.protonMlfgUpgrade) proton++;
-  if (options.protonXessUpgrade) proton++;
-  if (options.protonEnableNvapi) proton++;
-  if (options.protonDlssUpgrade) proton++;
-  if (options.protonEnableNgxUpdater) proton++;
-  if (options.protonDlssIndicator) proton++;
   if (options.protonHideNvidiaGpu) proton++;
   if (options.enableWayland && !options.disableWayland) proton++;
   if (options.enableHdr) proton++;
@@ -376,11 +506,18 @@ export function countActiveOptionsBySection(
   let mods = 0;
   if (sanitizeSingleLine(options.wineDllOverrides)) mods++;
 
-  return { salkim, proton, performance, gamescope, mods };
+  return { salkim, optiscaler, proton, performance, gamescope, mods };
 }
 
 export function sumSectionCounts(counts: Record<OptionSectionId, number>): number {
-  return counts.salkim + counts.proton + counts.performance + counts.gamescope + counts.mods;
+  return (
+    counts.salkim +
+    counts.optiscaler +
+    counts.proton +
+    counts.performance +
+    counts.gamescope +
+    counts.mods
+  );
 }
 
 export function hasAnyActiveOption(options: LaunchOptionsConfig): boolean {

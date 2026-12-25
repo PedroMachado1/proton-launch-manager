@@ -3,7 +3,10 @@ import {
   createDefaultLaunchOptions,
   type GamescopeUpscaleFilter,
   type LaunchOptionsConfig,
+  type OptiScalerFgInput,
+  type OptiScalerFgOutput,
   type OptiScalerMode,
+  type OptiScalerUpscaler,
   type ParsedLaunchCommand,
   type ProtonHudLevel,
 } from './types';
@@ -109,44 +112,157 @@ function parseProtonHudToken(value: string, options: LaunchOptionsConfig): boole
   return true;
 }
 
-function hasAnrOptiscalerConfig(rawValue: string): { matched: boolean; extras: string[] } {
+const FG_INPUT_MAP: Record<string, OptiScalerFgInput> = {
+  upscaler: 'Upscaler',
+  nvngxfg: 'NvngxFG',
+  dlssg: 'DLSSG',
+  fsrfg: 'FSRFG',
+  xefg: 'XeFG',
+};
+
+const FG_OUTPUT_MAP: Record<string, OptiScalerFgOutput> = {
+  fsrfg: 'FSRFG',
+  xefg: 'XeFG',
+  dlssg: 'DLSSG',
+};
+
+const UPSCALER_VALUE_MAP: Record<string, OptiScalerUpscaler> = {
+  fsr31: 'fsr31',
+  ffx: 'fsr31',
+  xess: 'xess',
+  dlss: 'dlss',
+  fsr22: 'fsr22',
+};
+
+interface ParsedOptiscalerToken {
+  raw: string;
+  matchedManaged: boolean;
+  extraEntries: string[];
+}
+
+function parseOptiscalerConfig(
+  rawValue: string,
+  options: LaunchOptionsConfig,
+): ParsedOptiscalerToken {
   const entries = rawValue
     .split(';')
     .map((part) => part.trim())
     .filter(Boolean);
 
-  let fgInput = '';
-  let fgReplacement = '';
-  let disableHudless = '';
-  const extras: string[] = [];
+  let matchedManaged = false;
+  const extraEntries: string[] = [];
+  const upscalerSeen = new Map<string, { raw: string; norm: OptiScalerUpscaler | '' }>();
+  const upscalerOrder: string[] = [];
 
   for (const entry of entries) {
     const eqIdx = entry.indexOf('=');
     if (eqIdx <= 0) {
-      extras.push(entry);
+      extraEntries.push(entry);
       continue;
     }
     const key = entry.slice(0, eqIdx).trim();
     const val = entry.slice(eqIdx + 1).trim();
     const keyLower = key.toLowerCase();
+    const valLower = val.toLowerCase();
+
+    if (
+      keyLower === 'upscalers.dx12upscaler' ||
+      keyLower === 'upscalers.vulkanupscaler' ||
+      keyLower === 'upscalers.dx11upscaler'
+    ) {
+      if (!upscalerSeen.has(keyLower)) {
+        upscalerOrder.push(keyLower);
+      }
+      upscalerSeen.set(keyLower, { raw: entry, norm: UPSCALER_VALUE_MAP[valLower] ?? '' });
+      continue;
+    }
 
     if (keyLower === 'framegen.fginput') {
-      fgInput = val;
+      const mapped = FG_INPUT_MAP[valLower];
+      if (mapped) {
+        options.optiscalerFgInput = mapped;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
+    } else if (keyLower === 'framegen.fgoutput') {
+      const mapped = FG_OUTPUT_MAP[valLower];
+      if (mapped) {
+        options.optiscalerFgOutput = mapped;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
     } else if (keyLower === 'framegen.fgnvngxreplacement') {
-      fgReplacement = val;
+      if (valLower === 'apex neural rendering fg') {
+        options.protonUseAnrFg = true;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
+    } else if (keyLower === 'framegen.enabled') {
+      if (valLower === 'true') {
+        options.optiscalerFgEnabled = true;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
+    } else if (keyLower === 'optifg.hudfix') {
+      if (valLower === 'true') {
+        options.optiscalerHudFix = true;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
     } else if (keyLower === 'framegen.disablehudless') {
-      disableHudless = val;
+      if (valLower === 'false' || valLower === 'true') {
+        options.optiscalerDisableHudless = valLower;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
+    } else if (keyLower === 'menu.showfps') {
+      if (valLower === 'true') {
+        options.optiscalerShowFps = true;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
+    } else if (keyLower === 'menu.overlaymenu') {
+      if (valLower === 'false') {
+        options.optiscalerDisableOverlay = true;
+        matchedManaged = true;
+      } else {
+        extraEntries.push(entry);
+      }
     } else {
-      extras.push(entry);
+      extraEntries.push(entry);
     }
   }
 
-  const matched =
-    fgInput.toLowerCase() === 'nvngxfg' &&
-    fgReplacement.toLowerCase() === 'apex neural rendering fg' &&
-    disableHudless.toLowerCase() === 'false';
+  if (upscalerOrder.length > 0) {
+    const dx12 = upscalerSeen.get('upscalers.dx12upscaler');
+    const vk = upscalerSeen.get('upscalers.vulkanupscaler');
+    const dx11 = upscalerSeen.get('upscalers.dx11upscaler');
+    if (
+      dx12 &&
+      vk &&
+      dx11 &&
+      dx12.norm !== '' &&
+      dx12.norm === vk.norm &&
+      dx12.norm === dx11.norm
+    ) {
+      options.optiscalerUpscaler = dx12.norm;
+      matchedManaged = true;
+    } else {
+      for (const k of upscalerOrder) {
+        const item = upscalerSeen.get(k);
+        if (item) extraEntries.push(item.raw);
+      }
+    }
+  }
 
-  return { matched, extras };
+  return { raw: '', matchedManaged, extraEntries };
 }
 
 const VALID_FILTERS = new Set<GamescopeUpscaleFilter>(['linear', 'nearest', 'fsr', 'nis']);
@@ -309,6 +425,7 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
   const suffixTokens = tokens.slice(cmdIndex + 1);
   const customPrefixTokens: string[] = [];
   const customGamescopeTokens: string[] = [];
+  const pendingOptiscalerTokens: ParsedOptiscalerToken[] = [];
 
   let hasManagedFlags = false;
   let seenGlShaderCleanup = false;
@@ -387,20 +504,9 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
           }
           break;
         case 'PROTON_OPTISCALER_CONFIG': {
-          const parsedAnr = hasAnrOptiscalerConfig(envVal);
-          if (parsedAnr.matched) {
-            options.protonUseAnrFg = true;
-            options.protonUseOptiscaler = 'nightly';
-            hasManagedFlags = true;
-            if (parsedAnr.extras.length > 0) {
-              const escapedExtras = parsedAnr.extras
-                .join(';')
-                .replace(/([\\"`$])/g, '\\$1');
-              customPrefixTokens.push(`PROTON_OPTISCALER_CONFIG="${escapedExtras}"`);
-            }
-          } else {
-            customPrefixTokens.push(tok.raw);
-          }
+          const parsedOpti = parseOptiscalerConfig(envVal, options);
+          parsedOpti.raw = tok.raw;
+          pendingOptiscalerTokens.push(parsedOpti);
           break;
         }
         case 'PROTON_DXVK_LOWLATENCY':
@@ -665,6 +771,52 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
 
   if (options.protonUseAnrFg) {
     options.protonUseOptiscaler = 'nightly';
+    hasManagedFlags = true;
+  } else if (options.protonUseOptiscaler === '') {
+    // Do not activate OptiScaler from an orphan PROTON_OPTISCALER_CONFIG without PROTON_USE_OPTISCALER or ANR.
+    options.optiscalerUpscaler = '';
+    options.optiscalerFgInput = '';
+    options.optiscalerFgOutput = '';
+    options.optiscalerFgEnabled = false;
+    options.optiscalerHudFix = false;
+    options.optiscalerDisableHudless = '';
+    options.optiscalerShowFps = false;
+    options.optiscalerDisableOverlay = false;
+    options.optiscalerExtraConfig = '';
+    for (const pending of pendingOptiscalerTokens) {
+      customPrefixTokens.push(pending.raw);
+    }
+    pendingOptiscalerTokens.length = 0;
+  } else if (
+    options.optiscalerFgInput === 'NvngxFG' ||
+    options.optiscalerFgInput === 'XeFG' ||
+    (options.optiscalerFgInput !== '' && options.optiscalerFgOutput === 'DLSSG')
+  ) {
+    options.protonUseOptiscaler = 'nightly';
+  }
+
+  if (options.protonUseOptiscaler !== '' && pendingOptiscalerTokens.length > 0) {
+    const allExtras: string[] = [];
+    for (const pending of pendingOptiscalerTokens) {
+      if (pending.matchedManaged) {
+        hasManagedFlags = true;
+      }
+      if (pending.extraEntries.length > 0) {
+        allExtras.push(...pending.extraEntries);
+      }
+    }
+    if (allExtras.length > 0) {
+      options.optiscalerExtraConfig = allExtras.join(';');
+      hasManagedFlags = true;
+    }
+  }
+
+  if (options.optiscalerFgInput === 'NvngxFG') {
+    options.optiscalerFgOutput = '';
+    options.optiscalerFgEnabled = false;
+    options.optiscalerHudFix = false;
+  } else if (options.optiscalerFgInput !== 'Upscaler') {
+    options.optiscalerHudFix = false;
   }
 
   if (seenGlShaderCleanup && seenMesaShaderMaxSize) {

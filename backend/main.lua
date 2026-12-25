@@ -1180,37 +1180,13 @@ local function apply_anr_to_ini(ini_path, record_path, previous_record_path)
 		end
 	end
 
-	local exists_now = fs.exists(ini_path)
 	if ini_existed == nil then
-		ini_existed = exists_now
+		ini_existed = fs.exists(ini_path)
 	end
 
-	if exists_now then
-		local raw_ini, read_err = read_file_bytes(ini_path)
-		if not raw_ini then
-			return false, "Failed to read OptiScaler.ini: " .. tostring(read_err)
-		end
-
-		if next(existing_before) == nil then
-			local current = read_ini_section_values(raw_ini, "FrameGen", {
-				"FGInput",
-				"FGNvngxReplacement",
-				"DisableHudless",
-			})
-			existing_before = {
-				FGInput = current.FGInput or "",
-				FGNvngxReplacement = current.FGNvngxReplacement or "",
-				DisableHudless = current.DisableHudless or "",
-			}
-		end
-
-		local updated = update_ini_section(raw_ini, "FrameGen", ANR_OPTISCALER_VALUES)
-		local wrote, write_err = atomic_write_file(ini_path, updated)
-		if not wrote then
-			return false, "Failed to update OptiScaler.ini: " .. tostring(write_err)
-		end
-	end
-
+	-- Do not overwrite OptiScaler.ini directly on install: pre-game settings
+	-- (OptiFG vs NvngxFG vs DLSSG) are delivered via PROTON_OPTISCALER_CONFIG.
+	-- Retain any legacy `before` snapshot so uninstall can still restore v1.4.x installs.
 	local record = {
 		optiscaler_ini = ini_path,
 		ini_existed = ini_existed,

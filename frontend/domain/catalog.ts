@@ -1,7 +1,11 @@
 import type {
   GamescopeDisplayMode,
   GamescopeUpscaleFilter,
+  OptiScalerFgInput,
+  OptiScalerFgOutput,
   OptiScalerMode,
+  OptiScalerTriBool,
+  OptiScalerUpscaler,
   OptionSectionId,
   ProtonHudLevel,
   UiLanguage,
@@ -40,13 +44,19 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'salkim',
       title: 'Proton Wineland (Salkim)',
       shortTitle: 'Proton Salkim',
-      subtitle: 'Variables exclusive to Proton-Salkim/Wineland (Upscalers, RADV, native HUD, OptiScaler, and Wayland).',
+      subtitle: 'Variables exclusive to Proton-Salkim/Wineland (RADV, native HUD, DXVK low latency, Wayland, and audio).',
+    },
+    {
+      id: 'optiscaler',
+      title: 'OptiScaler, FrameGen & Upscaling',
+      shortTitle: 'OptiScaler & FG',
+      subtitle: 'Pre-game OptiScaler & Frame Generation config (OptiFG, DLSSG, FSR FG, XeFG), ANR FG add-on, and Proton upscaler upgrades.',
     },
     {
       id: 'proton',
       title: 'Official Proton / GE-Proton & Compatibility',
       shortTitle: 'GE-Proton / General',
-      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, local shader cache, and compatibility fallbacks.',
+      subtitle: 'Wayland/HDR, NTSync/WOW64, local shader cache, and compatibility fallbacks.',
     },
     {
       id: 'performance',
@@ -72,13 +82,19 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'salkim',
       title: 'Proton Wineland (Salkim)',
       shortTitle: 'Proton Salkim',
-      subtitle: 'Variáveis exclusivas do Proton-Salkim/Wineland (Upscalers, RADV, HUD nativo, OptiScaler e Wayland).',
+      subtitle: 'Variáveis exclusivas do Proton-Salkim/Wineland (RADV, HUD nativo, baixa latência DXVK, Wayland e áudio).',
+    },
+    {
+      id: 'optiscaler',
+      title: 'OptiScaler, FrameGen e Upscaling',
+      shortTitle: 'OptiScaler & FG',
+      subtitle: 'Pré-configuração do OptiScaler e Frame Generation (OptiFG, DLSSG, FSR FG, XeFG), addon ANR FG e upgrades de upscalers do Proton.',
     },
     {
       id: 'proton',
       title: 'Proton Oficial / GE-Proton & Compatibilidade Geral',
       shortTitle: 'GE-Proton / Geral',
-      subtitle: 'Upscalers (FSR 4, DLSS, XeSS), Wayland/HDR, NTSync/WOW64, cache local de shaders e fallbacks de compatibilidade.',
+      subtitle: 'Wayland/HDR, NTSync/WOW64, cache local de shaders e fallbacks de compatibilidade.',
     },
     {
       id: 'performance',
@@ -149,6 +165,94 @@ export const OPTISCALER_OPTIONS: readonly SelectOption<OptiScalerMode>[] = OPTIS
 
 export function getOptiscalerOptions(lang: UiLanguage = 'en'): readonly SelectOption<OptiScalerMode>[] {
   return OPTISCALER_OPTIONS_BY_LANG[lang];
+}
+
+const OPTISCALER_UPSCALER_OPTIONS_BY_LANG: Record<UiLanguage, readonly SelectOption<OptiScalerUpscaler>[]> = {
+  en: [
+    { value: '', label: 'Auto (OptiScaler default)' },
+    { value: 'fsr31', label: 'FSR 3.1 / FSR 4 (fsr31)' },
+    { value: 'xess', label: 'Intel XeSS (xess)' },
+    { value: 'dlss', label: 'NVIDIA DLSS (dlss)' },
+    { value: 'fsr22', label: 'FSR 2.2 (fsr22)' },
+  ],
+  'pt-BR': [
+    { value: '', label: 'Auto (Padrão OptiScaler)' },
+    { value: 'fsr31', label: 'FSR 3.1 / FSR 4 (fsr31)' },
+    { value: 'xess', label: 'Intel XeSS (xess)' },
+    { value: 'dlss', label: 'NVIDIA DLSS (dlss)' },
+    { value: 'fsr22', label: 'FSR 2.2 (fsr22)' },
+  ],
+};
+
+export function getOptiscalerUpscalerOptions(
+  lang: UiLanguage = 'en',
+): readonly SelectOption<OptiScalerUpscaler>[] {
+  return OPTISCALER_UPSCALER_OPTIONS_BY_LANG[lang];
+}
+
+const OPTISCALER_FG_INPUT_OPTIONS_BY_LANG: Record<UiLanguage, readonly SelectOption<OptiScalerFgInput>[]> = {
+  en: [
+    { value: '', label: 'Auto / Off' },
+    { value: 'Upscaler', label: 'OptiFG (Upscaler — games without native FG)' },
+    { value: 'NvngxFG', label: 'DLSSG via Nvngx (native DLSS-G games · nightly)' },
+    { value: 'DLSSG', label: 'DLSSG via Streamline' },
+    { value: 'FSRFG', label: 'Native FSR 3.1 FG' },
+    { value: 'XeFG', label: 'Native XeSS FG · nightly' },
+  ],
+  'pt-BR': [
+    { value: '', label: 'Auto / Desligado' },
+    { value: 'Upscaler', label: 'OptiFG (Upscaler — jogos sem FG nativo)' },
+    { value: 'NvngxFG', label: 'DLSSG via Nvngx (jogos com DLSS-G nativo · nightly)' },
+    { value: 'DLSSG', label: 'DLSSG via Streamline' },
+    { value: 'FSRFG', label: 'FSR 3.1 FG nativo' },
+    { value: 'XeFG', label: 'XeSS FG nativo · nightly' },
+  ],
+};
+
+export function getOptiscalerFgInputOptions(
+  lang: UiLanguage = 'en',
+): readonly SelectOption<OptiScalerFgInput>[] {
+  return OPTISCALER_FG_INPUT_OPTIONS_BY_LANG[lang];
+}
+
+const OPTISCALER_FG_OUTPUT_OPTIONS_BY_LANG: Record<UiLanguage, readonly SelectOption<OptiScalerFgOutput>[]> = {
+  en: [
+    { value: '', label: 'Auto / Default' },
+    { value: 'FSRFG', label: 'FSR FG (FSR 3.1 / FSR 4 FG)' },
+    { value: 'XeFG', label: 'Intel XeFG' },
+    { value: 'DLSSG', label: 'DLSSG / ANR via Streamline · nightly' },
+  ],
+  'pt-BR': [
+    { value: '', label: 'Auto / Padrão' },
+    { value: 'FSRFG', label: 'FSR FG (FSR 3.1 / FSR 4 FG)' },
+    { value: 'XeFG', label: 'Intel XeFG' },
+    { value: 'DLSSG', label: 'DLSSG / ANR via Streamline · nightly' },
+  ],
+};
+
+export function getOptiscalerFgOutputOptions(
+  lang: UiLanguage = 'en',
+): readonly SelectOption<OptiScalerFgOutput>[] {
+  return OPTISCALER_FG_OUTPUT_OPTIONS_BY_LANG[lang];
+}
+
+const OPTISCALER_DISABLE_HUDLESS_OPTIONS_BY_LANG: Record<UiLanguage, readonly SelectOption<OptiScalerTriBool>[]> = {
+  en: [
+    { value: '', label: 'Auto / Default' },
+    { value: 'false', label: 'Keep HUDless active (false)' },
+    { value: 'true', label: 'Disable HUDless (true)' },
+  ],
+  'pt-BR': [
+    { value: '', label: 'Auto / Padrão' },
+    { value: 'false', label: 'Manter HUDless ativo (false)' },
+    { value: 'true', label: 'Desativar HUDless (true)' },
+  ],
+};
+
+export function getOptiscalerDisableHudlessOptions(
+  lang: UiLanguage = 'en',
+): readonly SelectOption<OptiScalerTriBool>[] {
+  return OPTISCALER_DISABLE_HUDLESS_OPTIONS_BY_LANG[lang];
 }
 
 const GAMESCOPE_DISPLAY_OPTIONS_BY_LANG: Record<UiLanguage, readonly SelectOption<GamescopeDisplayMode>[]> = {
@@ -247,6 +351,15 @@ export type HelpKey =
   | 'protonHudGraphs'
   | 'protonUseOptiscaler'
   | 'protonUseAnrFg'
+  | 'optiscalerUpscaler'
+  | 'optiscalerFgInput'
+  | 'optiscalerFgOutput'
+  | 'optiscalerFgEnabled'
+  | 'optiscalerHudFix'
+  | 'optiscalerDisableHudless'
+  | 'optiscalerShowFps'
+  | 'optiscalerDisableOverlay'
+  | 'optiscalerExtraConfig'
   | 'protonDxvkLowLatency'
   | 'waylandPrimaryMonitor'
   | 'disableWayland'
@@ -352,18 +465,81 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
     protonUseOptiscaler: {
       title: 'Automatic OptiScaler (FSR 4 / Frame Gen Injection)',
       whatItDoes:
-        'Downloads, installs, and updates OptiScaler automatically in the game prefix. Ideal for games that only support native DLSS or XeSS, converting the signal to FSR 4 on AMD GPUs. Avoid in online Anti-Cheat games.',
+        'Downloads, installs, and updates OptiScaler automatically in the game prefix. Enabling it unlocks pre-game controls for Default Upscaler, Frame Generation, OptiFG HUDfix, FPS overlay, menu visibility, and custom OptiScaler.ini overrides via PROTON_OPTISCALER_CONFIG.',
       flag: 'PROTON_USE_OPTISCALER=1 | nightly',
-      whenToUse: 'Use in single-player games that only ship DLSS/XeSS and lack native FSR 3.1/4.',
+      whenToUse: 'Use in single-player games that only ship DLSS/XeSS and lack native FSR 3.1/4, or to inject OptiFG Frame Generation before launching the game.',
       warning: 'ANTI-CHEAT WARNING: Do not enable in competitive online games or titles using active Anti-Cheat (EAC, BattlEye, Vanguard, etc.).',
     },
     protonUseAnrFg: {
       title: 'ANR FG Add-on (Apex Neural Rendering Beta)',
       whatItDoes:
-        'Downloads and caches the ANR FG add-on once (shared across games like Proton-Salkim), installs it into the game prefix under umu/OptiScaler/custom/, forces OptiScaler nightly, and sets PROTON_OPTISCALER_CONFIG. Automatically removed from the prefix and cache when no installed game uses it.',
-      flag: 'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false"',
-      whenToUse: 'Use in single-player games with DLSS Frame Generation when you want Apex Neural Rendering FG through OptiScaler nightly (enable DLSS-FG in-game).',
+        'Downloads and caches the ANR FG add-on once (shared across games like Proton-Salkim), installs it into the game prefix under umu/OptiScaler/custom/, forces OptiScaler nightly, and sets FrameGen.FGNvngxReplacement=Apex Neural Rendering FG via PROTON_OPTISCALER_CONFIG. Automatically removed when no installed game uses it.',
+      flag: 'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false"',
+      whenToUse: 'NvngxFG mode requires games with native DLSS Frame Generation (DLSS-G enabled in-game). For games without native FG (such as Death Stranding), use FG Input = OptiFG (Upscaler) with FG Output = FSR FG / XeFG, or DLSSG if streamline/sl.interposer.dll is present.',
       warning: 'BETA & ANTI-CHEAT WARNING: ANR FG is beta (closed-source binary). Do not enable in competitive online games with Anti-Cheat.',
+    },
+    optiscalerUpscaler: {
+      title: 'Default Upscaler (Dx12 / Vulkan / Dx11)',
+      whatItDoes:
+        'Sets Upscalers.Dx12Upscaler, Upscalers.VulkanUpscaler, and Upscalers.Dx11Upscaler in PROTON_OPTISCALER_CONFIG so OptiScaler starts with your preferred backend across all graphics APIs.',
+      flag: 'Upscalers.Dx12Upscaler=<val>;Upscalers.VulkanUpscaler=<val>;Upscalers.Dx11Upscaler=<val>',
+      whenToUse: 'Choose fsr31 (auto-upgrades to FSR 4 on RDNA 4) on AMD GPUs, xess for Intel XeSS, or leave Auto to keep OptiScaler defaults.',
+    },
+    optiscalerFgInput: {
+      title: 'Frame Generation Input (FGInput)',
+      whatItDoes:
+        'Selects where OptiScaler gets motion vectors and depth for Frame Generation: OptiFG (Upscaler) for games without native FG (pair with HUDfix), NvngxFG (DLSSG via Nvngx, nightly) for native DLSS-G games, DLSSG via Streamline, native FSRFG (FSR 3.1 FG), or XeFG (nightly).',
+      flag: 'FrameGen.FGInput=Upscaler|NvngxFG|DLSSG|FSRFG|XeFG',
+      whenToUse: 'Use OptiFG (Upscaler) for titles like Death Stranding that only have DLSS 2/FSR/XeSS upscaling and no native FG toggle. Use NvngxFG only in games with native DLSS-G.',
+    },
+    optiscalerFgOutput: {
+      title: 'Frame Generation Output (FGOutput)',
+      whatItDoes:
+        'Chooses which Frame Generation backend generates interpolated frames: FSRFG (FSR 3.1 / FSR 4 FG on RDNA 4), XeFG, or DLSSG (Streamline / ANR FG, requires nightly and streamline/sl.interposer.dll).',
+      flag: 'FrameGen.FGOutput=FSRFG|XeFG|DLSSG',
+      whenToUse: 'Use FSRFG on AMD GPUs (recommended default for OptiFG) or XeFG as a universal alternative. Select DLSSG only when running OptiScaler nightly with ANR FG and Streamline DLLs.',
+    },
+    optiscalerFgEnabled: {
+      title: 'Start Frame Gen Enabled (FrameGen.Enabled)',
+      whatItDoes:
+        'Injects FrameGen.Enabled=true into PROTON_OPTISCALER_CONFIG so Frame Generation starts active immediately upon launch without opening the Insert overlay.',
+      flag: 'FrameGen.Enabled=true',
+      whenToUse: 'Automatically enabled when selecting OptiFG (Upscaler) so games without a native FG menu start generating frames right away.',
+    },
+    optiscalerHudFix: {
+      title: 'OptiFG HUDfix (OptiFG.HUDFix)',
+      whatItDoes:
+        'Enables OptiScaler HUDfix protection when using OptiFG (Upscaler) input to reduce UI ghosting, shimmering, and warping on menus, subtitles, and HUD elements.',
+      flag: 'OptiFG.HUDFix=true',
+      whenToUse: 'Turn on when using OptiFG (Upscaler) if the HUD or subtitles distort during camera motion.',
+    },
+    optiscalerDisableHudless: {
+      title: 'HUDless Mode (FrameGen.DisableHudless)',
+      whatItDoes:
+        'Controls whether OptiScaler uses HUDless frames for Frame Generation. Keeping it false improves UI stability when the game provides a HUDless buffer; setting true disables HUDless capture as a compatibility workaround.',
+      flag: 'FrameGen.DisableHudless=false|true',
+      whenToUse: 'Keep false for ANR FG and normal HUDless games. Switch to true only if a game shows broken colors, flicker, or black frames with HUDless enabled.',
+    },
+    optiscalerShowFps: {
+      title: 'OptiScaler FPS Overlay (Menu.ShowFps)',
+      whatItDoes:
+        'Displays OptiScaler built-in FPS and frame-time overlay automatically when the game launches.',
+      flag: 'Menu.ShowFps=true',
+      whenToUse: 'Useful for quickly confirming final Frame Generation output FPS without enabling MangoHud or PROTON_HUD.',
+    },
+    optiscalerDisableOverlay: {
+      title: 'Hide OptiScaler Menu (Menu.OverlayMenu=false)',
+      whatItDoes:
+        'Disables the interactive OptiScaler ImGui menu (Insert key) while keeping all upscaler and Frame Generation injections active.',
+      flag: 'Menu.OverlayMenu=false',
+      whenToUse: 'Use once your configuration is finalized to avoid accidental Insert presses or overlay conflicts.',
+    },
+    optiscalerExtraConfig: {
+      title: 'Extra OptiScaler.ini Overrides',
+      whatItDoes:
+        'Appends custom semicolon-separated Section.Key=Value entries directly into PROTON_OPTISCALER_CONFIG. Managed keys above take precedence to avoid duplicates.',
+      flag: 'PROTON_OPTISCALER_CONFIG="Section.Key=Value;..."',
+      whenToUse: 'Use for advanced OptiScaler.ini settings not exposed as visual controls (e.g. Spoofing.Dxgi=true, Framerate.FramerateLimit=120, FSR.Fsr4Preset=1).',
     },
     protonDxvkLowLatency: {
       title: 'DXVK Extended Low Latency',
@@ -793,18 +969,81 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
     protonUseOptiscaler: {
       title: 'OptiScaler Automático (Injeção de FSR 4 / Frame Gen)',
       whatItDoes:
-        'Baixa, instala e mantém o OptiScaler atualizado automaticamente no prefixo do jogo. Ideal para jogos que possuem apenas DLSS ou XeSS nativos, permitindo converter o sinal para FSR 4 na sua placa AMD. Evite em jogos online com Anti-Cheat.',
+        'Baixa, instala e mantém o OptiScaler atualizado automaticamente no prefixo do jogo. Ativá-lo libera as opções pré-jogo de Upscaler Padrão, Frame Generation, HUDfix do OptiFG, overlay de FPS, visibilidade do menu e overrides extras via PROTON_OPTISCALER_CONFIG.',
       flag: 'PROTON_USE_OPTISCALER=1 | nightly',
-      whenToUse: 'Use em jogos single-player que só oferecem DLSS/XeSS e não possuem FSR 3.1/4 nativo.',
+      whenToUse: 'Use em jogos single-player que só oferecem DLSS/XeSS e não possuem FSR 3.1/4 nativo, ou para já abrir o jogo com OptiFG configurado.',
       warning: 'ALERTA DE ANTI-CHEAT: Evite ativar em jogos online competitivos ou com Anti-Cheat ativo (EAC, BattlEye, Vanguard, etc.).',
     },
     protonUseAnrFg: {
       title: 'ANR FG Add-on (Apex Neural Rendering Beta)',
       whatItDoes:
-        'Baixa e armazena o addon ANR FG uma única vez em cache compartilhado (igual ao Proton-Salkim), instala no prefixo do jogo em umu/OptiScaler/custom/, força OptiScaler nightly e injeta PROTON_OPTISCALER_CONFIG. Removido do prefixo e do cache automaticamente quando nenhum jogo instalado usar mais.',
-      flag: 'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false"',
-      whenToUse: 'Use em jogos single-player com DLSS Frame Generation quando quiser testar o Apex Neural Rendering FG via OptiScaler nightly (ative DLSS-FG no menu do jogo).',
+        'Baixa e armazena o addon ANR FG uma única vez em cache compartilhado (igual ao Proton-Salkim), instala no prefixo do jogo em umu/OptiScaler/custom/, força OptiScaler nightly e injeta FrameGen.FGNvngxReplacement=Apex Neural Rendering FG via PROTON_OPTISCALER_CONFIG. Removido automaticamente quando nenhum jogo instalado usar mais.',
+      flag: 'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false"',
+      whenToUse: 'O modo NvngxFG exige jogos com DLSS Frame Generation (DLSS-G) nativo ativado no jogo. Para jogos sem FG nativo (como Death Stranding), use FG Input = OptiFG (Upscaler) com FG Output = FSR FG / XeFG, ou DLSSG caso exista streamline/sl.interposer.dll no prefixo.',
       warning: 'ALERTA BETA & ANTI-CHEAT: O ANR FG está em beta (binário fechado). Não ative em jogos online competitivos com Anti-Cheat.',
+    },
+    optiscalerUpscaler: {
+      title: 'Upscaler Padrão (Dx12 / Vulkan / Dx11)',
+      whatItDoes:
+        'Define Upscalers.Dx12Upscaler, Upscalers.VulkanUpscaler e Upscalers.Dx11Upscaler em PROTON_OPTISCALER_CONFIG para o OptiScaler já abrir com o backend escolhido em todas as APIs gráficas.',
+      flag: 'Upscalers.Dx12Upscaler=<val>;Upscalers.VulkanUpscaler=<val>;Upscalers.Dx11Upscaler=<val>',
+      whenToUse: 'Escolha fsr31 (faz upgrade automático para FSR 4 em RDNA 4) em placas AMD, xess para Intel XeSS, ou deixe Auto para manter o padrão do OptiScaler.',
+    },
+    optiscalerFgInput: {
+      title: 'Frame Generation Input (FGInput)',
+      whatItDoes:
+        'Define de onde o OptiScaler captura vetores de movimento e profundidade: OptiFG (Upscaler) para jogos sem FG nativo (combine com HUDfix), NvngxFG (DLSSG via Nvngx, nightly) para jogos com DLSS-G nativo, DLSSG via Streamline, FSRFG nativo (FSR 3.1 FG) ou XeFG (nightly).',
+      flag: 'FrameGen.FGInput=Upscaler|NvngxFG|DLSSG|FSRFG|XeFG',
+      whenToUse: 'Use OptiFG (Upscaler) em jogos como Death Stranding que só possuem upscaling DLSS 2/FSR/XeSS sem opção nativa de FG. Use NvngxFG apenas em jogos com DLSS-G nativo.',
+    },
+    optiscalerFgOutput: {
+      title: 'Frame Generation Output (FGOutput)',
+      whatItDoes:
+        'Define qual backend gera os quadros interpolados: FSRFG (FSR 3.1 / FSR 4 FG em RDNA 4), XeFG ou DLSSG (Streamline / ANR FG — exige nightly e streamline/sl.interposer.dll).',
+      flag: 'FrameGen.FGOutput=FSRFG|XeFG|DLSSG',
+      whenToUse: 'Use FSRFG em placas AMD (recomendado com OptiFG) ou XeFG como alternativa universal. Escolha DLSSG apenas com OptiScaler nightly, ANR FG e DLLs Streamline.',
+    },
+    optiscalerFgEnabled: {
+      title: 'Iniciar Frame Gen Ativado (FrameGen.Enabled)',
+      whatItDoes:
+        'Injeta FrameGen.Enabled=true em PROTON_OPTISCALER_CONFIG para o Frame Generation já iniciar ligado ao abrir o jogo, sem precisar abrir o menu Insert.',
+      flag: 'FrameGen.Enabled=true',
+      whenToUse: 'Ligado automaticamente ao escolher OptiFG (Upscaler) para que jogos sem menu nativo de FG já gerem quadros desde o início.',
+    },
+    optiscalerHudFix: {
+      title: 'OptiFG HUDfix (OptiFG.HUDFix)',
+      whatItDoes:
+        'Ativa a proteção HUDfix do OptiScaler ao usar entrada OptiFG (Upscaler) para reduzir ghosting, distorções e artefatos em menus, legendas e HUD.',
+      flag: 'OptiFG.HUDFix=true',
+      whenToUse: 'Ative junto ao OptiFG (Upscaler) caso a interface ou legendas apresentem artefatos durante movimentos de câmera.',
+    },
+    optiscalerDisableHudless: {
+      title: 'Modo HUDless (FrameGen.DisableHudless)',
+      whatItDoes:
+        'Controla se o OptiScaler usa o buffer HUDless no Frame Generation. Manter false melhora a estabilidade da UI quando o jogo envia buffer HUDless; true desativa o HUDless como contorno de compatibilidade.',
+      flag: 'FrameGen.DisableHudless=false|true',
+      whenToUse: 'Mantenha false para ANR FG e jogos com HUDless funcional. Mude para true apenas se ocorrerem cores quebradas, flicker ou tela preta.',
+    },
+    optiscalerShowFps: {
+      title: 'Overlay de FPS do OptiScaler (Menu.ShowFps)',
+      whatItDoes:
+        'Exibe automaticamente o overlay nativo de FPS e frametime do OptiScaler ao abrir o jogo.',
+      flag: 'Menu.ShowFps=true',
+      whenToUse: 'Prático para confirmar o FPS final do Frame Generation sem depender do MangoHud ou PROTON_HUD.',
+    },
+    optiscalerDisableOverlay: {
+      title: 'Ocultar Menu OptiScaler (Menu.OverlayMenu=false)',
+      whatItDoes:
+        'Desativa o menu interativo do OptiScaler (tecla Insert) mantendo o upscaler e o Frame Generation funcionando em segundo plano.',
+      flag: 'Menu.OverlayMenu=false',
+      whenToUse: 'Use depois de finalizar seus ajustes para evitar abrir o menu sem querer ou conflitos de overlay.',
+    },
+    optiscalerExtraConfig: {
+      title: 'Overrides Extras do OptiScaler.ini',
+      whatItDoes:
+        'Adiciona entradas customizadas Seção.Chave=Valor separadas por ponto e vírgula diretamente em PROTON_OPTISCALER_CONFIG. As chaves gerenciadas acima têm prioridade para evitar duplicatas.',
+      flag: 'PROTON_OPTISCALER_CONFIG="Secao.Chave=Valor;..."',
+      whenToUse: 'Use para ajustes avançados do OptiScaler.ini fora dos controles visuais (ex: Spoofing.Dxgi=true, Framerate.FramerateLimit=120, FSR.Fsr4Preset=1).',
     },
     protonDxvkLowLatency: {
       title: 'Baixa Latência Estendida DXVK',

@@ -168,7 +168,8 @@ test('gera novas opções da Seção B (NVIDIA, RDNA 3, XeSS, HDR, WOW64, WINEDL
   );
 
   const counts = countActiveOptionsBySection(opts);
-  assert.equal(counts.proton, 13);
+  assert.equal(counts.optiscaler, 6);
+  assert.equal(counts.proton, 7);
   assert.equal(counts.mods, 1);
   assert.equal(sumSectionCounts(counts), 14);
 });
@@ -241,18 +242,19 @@ test('ANR FG força PROTON_USE_OPTISCALER=nightly e emite PROTON_OPTISCALER_CONF
 
   assert.equal(
     buildLaunchCommand(opts),
-    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
   );
 
   // Mesmo se protonUseOptiscaler estiver como '1', ANR força nightly
   opts.protonUseOptiscaler = '1';
   assert.equal(
     buildLaunchCommand(opts),
-    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
   );
 
   const counts = countActiveOptionsBySection(opts);
-  assert.equal(counts.salkim, 2);
+  assert.equal(counts.optiscaler, 2);
+  assert.equal(counts.salkim, 0);
 });
 
 test('ANR FG mescla PROTON_OPTISCALER_CONFIG extra sem duplicar variável e escapa $ e crase', () => {
@@ -265,7 +267,7 @@ test('ANR FG mescla PROTON_OPTISCALER_CONFIG extra sem duplicar variável e esca
   });
   assert.equal(
     merged,
-    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" FOO=1 %command%',
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false;Upscalers.Dx12Upscaler=fsr31" FOO=1 %command%',
   );
 
   opts.protonUseAnrFg = false;
@@ -273,5 +275,66 @@ test('ANR FG mescla PROTON_OPTISCALER_CONFIG extra sem duplicar variável e esca
   assert.equal(
     buildLaunchCommand(opts),
     'WAYLANDDRV_PRIMARY_MONITOR="DP-\\$1\\`id\\`" %command%',
+  );
+});
+
+test('cenário Death Stranding (OptiFG + FSRFG + Enabled + HUDfix + fsr31 + ShowFps) e ANR + OptiFG + DLSSG', () => {
+  const ds = createDefaultLaunchOptions();
+  ds.protonUseOptiscaler = '1';
+  ds.optiscalerUpscaler = 'fsr31';
+  ds.optiscalerFgInput = 'Upscaler';
+  ds.optiscalerFgOutput = 'FSRFG';
+  ds.optiscalerFgEnabled = true;
+  ds.optiscalerHudFix = true;
+  ds.optiscalerShowFps = true;
+
+  assert.equal(
+    buildLaunchCommand(ds),
+    'PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;Upscalers.VulkanUpscaler=fsr31;Upscalers.Dx11Upscaler=fsr31;FrameGen.FGInput=Upscaler;FrameGen.FGOutput=FSRFG;FrameGen.Enabled=true;OptiFG.HUDFix=true;Menu.ShowFps=true" %command%',
+  );
+
+  const counts = countActiveOptionsBySection(ds);
+  assert.equal(counts.optiscaler, 7);
+
+  // ANR FG combinado com Upscaler + DLSSG + Enabled
+  ds.protonUseAnrFg = true;
+  ds.optiscalerFgOutput = 'DLSSG';
+  assert.equal(
+    buildLaunchCommand(ds),
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;Upscalers.VulkanUpscaler=fsr31;Upscalers.Dx11Upscaler=fsr31;FrameGen.FGInput=Upscaler;FrameGen.FGOutput=DLSSG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.Enabled=true;OptiFG.HUDFix=true;Menu.ShowFps=true" %command%',
+  );
+});
+
+test('auto-promoção para nightly, sub-opções ignoradas quando desligado e deduplicação de optiscalerExtraConfig', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.optiscalerUpscaler = 'fsr31';
+  opts.optiscalerFgInput = 'Upscaler';
+  opts.optiscalerFgOutput = 'FSRFG';
+  opts.optiscalerShowFps = true;
+  opts.optiscalerExtraConfig = 'Spoofing.Dxgi=true';
+  assert.equal(buildLaunchCommand(opts), '');
+  assert.equal(countActiveOptionsBySection(opts).optiscaler, 0);
+
+  // NvngxFG / XeFG input / DLSSG output promovem protonUseOptiscaler='1' para nightly
+  opts.protonUseOptiscaler = '1';
+  opts.optiscalerFgInput = 'NvngxFG';
+  assert.ok(buildLaunchCommand(opts).startsWith('PROTON_USE_OPTISCALER=nightly '));
+
+  opts.optiscalerFgInput = 'XeFG';
+  assert.ok(buildLaunchCommand(opts).startsWith('PROTON_USE_OPTISCALER=nightly '));
+
+  opts.optiscalerFgInput = 'Upscaler';
+  opts.optiscalerFgOutput = 'DLSSG';
+  assert.ok(buildLaunchCommand(opts).startsWith('PROTON_USE_OPTISCALER=nightly '));
+
+  // optiscalerExtraConfig deduplica chaves já emitidas e mescla com customPrefixArgs
+  opts.optiscalerFgOutput = 'FSRFG';
+  opts.optiscalerExtraConfig = 'Menu.ShowFps=false;Spoofing.Dxgi=true';
+  const merged = buildLaunchCommand(opts, {
+    customPrefixArgs: 'PROTON_OPTISCALER_CONFIG="Spoofing.Dxgi=false;Framerate.FramerateLimit=120"',
+  });
+  assert.equal(
+    merged,
+    'PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;Upscalers.VulkanUpscaler=fsr31;Upscalers.Dx11Upscaler=fsr31;FrameGen.FGInput=Upscaler;FrameGen.FGOutput=FSRFG;Menu.ShowFps=true;Spoofing.Dxgi=true;Framerate.FramerateLimit=120" %command%',
   );
 });

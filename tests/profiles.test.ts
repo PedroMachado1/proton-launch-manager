@@ -111,6 +111,8 @@ test('normalizeProfilesStore trata apps vazio serializado como array pelo Lua cj
   assert.equal(normalized.global.protonFsr4Upgrade, false);
   assert.equal(normalized.global.protonUseAnrFg, true);
   assert.equal(normalized.global.protonUseOptiscaler, 'nightly');
+  assert.equal(normalized.global.optiscalerFgInput, 'NvngxFG');
+  assert.equal(normalized.global.optiscalerDisableHudless, 'false');
   assert.equal(normalized.global.wineDllOverrides, '');
   assert.equal(normalized.global.obsVkCapture, false);
   assert.equal(normalized.global.gamescopeSharpness, '');
@@ -146,7 +148,12 @@ test('todas as entradas do catálogo de ajuda ? possuem explicação completa em
       assert.ok(entry.whenToUse.trim().length > 10, `Missing whenToUse in ${lang}.${key}`);
     }
 
-    assert.equal(SECTIONS_META_BY_LANG[lang].length, 5);
+    assert.equal(SECTIONS_META_BY_LANG[lang].length, 6);
+    const optiscalerSection = SECTIONS_META_BY_LANG[lang].find((sec) => sec.id === 'optiscaler');
+    assert.ok(optiscalerSection, `Missing optiscaler section in ${lang}`);
+    assert.ok(optiscalerSection.title.trim().length > 0);
+    assert.ok(optiscalerSection.shortTitle.trim().length > 0);
+    assert.ok(optiscalerSection.subtitle.trim().length > 0);
     const modsSection = SECTIONS_META_BY_LANG[lang].find((sec) => sec.id === 'mods');
     assert.ok(modsSection, `Missing mods section in ${lang}`);
     assert.ok(modsSection.title.trim().length > 0);

@@ -145,12 +145,14 @@ test('aliases do Gamescope e valores inválidos são tratados com preservação 
 
 test('round-trip e preservação de chaves extras em PROTON_OPTISCALER_CONFIG com ANR FG', () => {
   const original =
-    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command% -dx12';
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command% -dx12';
 
   const parsed = parseLaunchCommand(original);
   assert.equal(parsed.hasManagedFlags, true);
   assert.equal(parsed.options.protonUseOptiscaler, 'nightly');
   assert.equal(parsed.options.protonUseAnrFg, true);
+  assert.equal(parsed.options.optiscalerFgInput, 'NvngxFG');
+  assert.equal(parsed.options.optiscalerDisableHudless, 'false');
   assert.equal(parsed.customPrefixArgs, '');
   assert.equal(parsed.extraArgs, '-dx12');
 
@@ -162,22 +164,52 @@ test('round-trip e preservação de chaves extras em PROTON_OPTISCALER_CONFIG co
     original,
   );
 
-  // Chaves extras em PROTON_OPTISCALER_CONFIG são preservadas
+  // Chaves extras em PROTON_OPTISCALER_CONFIG vão para optiscalerExtraConfig
   const mixed = parseLaunchCommand(
     'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.DisableHudless=false;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.FGInput=nvngxfg" %command%',
   );
   assert.equal(mixed.options.protonUseAnrFg, true);
-  assert.equal(mixed.customPrefixArgs, 'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31"');
+  assert.equal(mixed.options.optiscalerFgInput, 'NvngxFG');
+  assert.equal(mixed.options.optiscalerExtraConfig, 'Upscalers.Dx12Upscaler=fsr31');
+  assert.equal(mixed.customPrefixArgs, '');
 
-  // PROTON_OPTISCALER_CONFIG sem as 3 chaves do ANR fica preservado em customPrefixArgs
-  const unrelated = parseLaunchCommand(
+  // Upscaler de apenas 1 API com PROTON_USE_OPTISCALER=1 fica preservado em optiscalerExtraConfig
+  const singleApi = parseLaunchCommand(
     'PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31" %command%',
   );
-  assert.equal(unrelated.options.protonUseAnrFg, false);
-  assert.equal(unrelated.options.protonUseOptiscaler, '1');
+  assert.equal(singleApi.options.protonUseAnrFg, false);
+  assert.equal(singleApi.options.protonUseOptiscaler, '1');
+  assert.equal(singleApi.options.optiscalerUpscaler, '');
+  assert.equal(singleApi.options.optiscalerExtraConfig, 'Upscalers.Dx12Upscaler=fsr31');
+  assert.equal(singleApi.customPrefixArgs, '');
+});
+
+test('round-trip completo de OptiFG e preservação de PROTON_OPTISCALER_CONFIG órfão', () => {
+  const optiFgCmd =
+    'PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;Upscalers.VulkanUpscaler=fsr31;Upscalers.Dx11Upscaler=fsr31;FrameGen.FGInput=Upscaler;FrameGen.FGOutput=FSRFG;FrameGen.Enabled=true;OptiFG.HUDFix=true;Menu.ShowFps=true;Menu.OverlayMenu=false;Spoofing.Dxgi=true" %command% -dx12';
+  const parsed = parseLaunchCommand(optiFgCmd);
+  assert.equal(parsed.hasManagedFlags, true);
+  assert.equal(parsed.options.protonUseOptiscaler, '1');
+  assert.equal(parsed.options.optiscalerUpscaler, 'fsr31');
+  assert.equal(parsed.options.optiscalerFgInput, 'Upscaler');
+  assert.equal(parsed.options.optiscalerFgOutput, 'FSRFG');
+  assert.equal(parsed.options.optiscalerFgEnabled, true);
+  assert.equal(parsed.options.optiscalerHudFix, true);
+  assert.equal(parsed.options.optiscalerShowFps, true);
+  assert.equal(parsed.options.optiscalerDisableOverlay, true);
+  assert.equal(parsed.options.optiscalerExtraConfig, 'Spoofing.Dxgi=true');
+  assert.equal(buildLaunchCommand(parsed.options, { extraArgs: parsed.extraArgs }), optiFgCmd);
+
+  // Sem PROTON_USE_OPTISCALER e sem ANR, não ativa OptiScaler e preserva o token inteiro em customPrefixArgs
+  const orphan = parseLaunchCommand(
+    'PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=Upscaler;FrameGen.FGOutput=FSRFG" %command%',
+  );
+  assert.equal(orphan.hasManagedFlags, false);
+  assert.equal(orphan.options.protonUseOptiscaler, '');
+  assert.equal(orphan.options.optiscalerFgInput, '');
   assert.equal(
-    unrelated.customPrefixArgs,
-    'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31"',
+    orphan.customPrefixArgs,
+    'PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=Upscaler;FrameGen.FGOutput=FSRFG"',
   );
 });
 
@@ -205,6 +237,7 @@ test('parseProtonHudToken rejeita tokens desconhecidos sem mutar options e parse
     'PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" PROTON_USE_OPTISCALER=1 %command%',
   );
   assert.equal(invertedOrder.options.protonUseAnrFg, true);
+  assert.equal(invertedOrder.options.optiscalerFgInput, 'NvngxFG');
   assert.equal(invertedOrder.options.protonUseOptiscaler, 'nightly');
 
   const mergedAnr = parseLaunchCommand(
@@ -212,11 +245,12 @@ test('parseProtonHudToken rejeita tokens desconhecidos sem mutar options e parse
   );
   assert.equal(
     buildLaunchCommand(mergedAnr.options, { customPrefixArgs: mergedAnr.customPrefixArgs }),
-    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false;Upscalers.Dx12Upscaler=fsr31" %command%',
   );
 
   const escapedExtra = parseLaunchCommand(
     'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=$foo;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
   );
-  assert.equal(escapedExtra.customPrefixArgs, 'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=\\$foo"');
+  assert.equal(escapedExtra.options.optiscalerExtraConfig, 'Upscalers.Dx12Upscaler=$foo');
+  assert.equal(escapedExtra.customPrefixArgs, '');
 });

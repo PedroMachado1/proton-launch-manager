@@ -1,4 +1,5 @@
 import { getOptionHelp, getSectionsMeta, type HelpKey } from './catalog';
+import { resolveEffectiveOptiscalerMode } from './commandBuilder';
 import { getUiStrings } from './i18n';
 import type { LaunchOptionsConfig, OptionSectionId, UiLanguage } from './types';
 
@@ -16,6 +17,7 @@ export interface OptionDescriptor {
   section: OptionDescriptorSection;
   sub?: boolean;
   requiresGamescope?: boolean;
+  requiresOptiscaler?: boolean;
   requiresParent?: (options: LaunchOptionsConfig) => boolean;
   isActive: (ctx: ActiveCheckContext) => boolean;
   getTitle: (lang: UiLanguage) => string;
@@ -26,6 +28,7 @@ export interface FilteredOptionItem {
   descriptor: OptionDescriptor;
   active: boolean;
   lockedByGamescope: boolean;
+  lockedByOptiscaler: boolean;
 }
 
 export interface FilterOptionsParams {
@@ -80,7 +83,9 @@ function simpleDesc(
   section: OptionDescriptorSection,
   staticFlagHint: string,
   isActive: (ctx: ActiveCheckContext) => boolean,
-  extra?: Partial<Pick<OptionDescriptor, 'sub' | 'requiresGamescope' | 'requiresParent'>>,
+  extra?: Partial<
+    Pick<OptionDescriptor, 'sub' | 'requiresGamescope' | 'requiresOptiscaler' | 'requiresParent'>
+  >,
 ): OptionDescriptor {
   return {
     key,
@@ -96,7 +101,9 @@ function richDesc(
   key: ObjectOptionKey & HelpKey,
   section: OptionDescriptorSection,
   isActive: (ctx: ActiveCheckContext) => boolean,
-  extra?: Partial<Pick<OptionDescriptor, 'sub' | 'requiresGamescope' | 'requiresParent'>>,
+  extra?: Partial<
+    Pick<OptionDescriptor, 'sub' | 'requiresGamescope' | 'requiresOptiscaler' | 'requiresParent'>
+  >,
 ): OptionDescriptor {
   return {
     key,
@@ -110,11 +117,7 @@ function richDesc(
 
 export const OPTION_DESCRIPTORS: readonly OptionDescriptor[] = [
   // Proton Wineland (Salkim)
-  simpleDesc('protonUpscalerUpgrade', 'salkim', 'PROTON_UPSCALER_UPGRADE=1', (c) => c.options.protonUpscalerUpgrade),
-  simpleDesc('protonUpscalerInfo', 'salkim', 'PROTON_UPSCALER_INFO=1', (c) => c.options.protonUpscalerInfo),
   simpleDesc('protonRadv', 'salkim', 'PROTON_RADV=1', (c) => c.options.protonRadv),
-  richDesc('protonUseOptiscaler', 'salkim', (c) => c.options.protonUseOptiscaler !== '' || c.options.protonUseAnrFg),
-  simpleDesc('protonUseAnrFg', 'salkim', 'PROTON_OPTISCALER_CONFIG=... (Apex Neural Rendering FG)', (c) => c.options.protonUseAnrFg),
   richDesc('protonHudLevel', 'salkim', (c) => c.options.protonHudLevel !== ''),
   simpleDesc(
     'protonHudHide',
@@ -135,20 +138,145 @@ export const OPTION_DESCRIPTORS: readonly OptionDescriptor[] = [
   simpleDesc('disableWayland', 'salkim', 'PROTON_ENABLE_WAYLAND=0', (c) => c.options.disableWayland),
   simpleDesc('disablePipewire', 'salkim', 'PROTON_USE_PIPEWIRE=0', (c) => c.options.disablePipewire),
 
-  // Official Proton / GE-Proton & Compatibility
+  // OptiScaler, FrameGen & Upscaling
+  richDesc(
+    'protonUseOptiscaler',
+    'optiscaler',
+    (c) => resolveEffectiveOptiscalerMode(c.options) !== '',
+  ),
+  richDesc('optiscalerUpscaler', 'optiscaler', (c) => c.options.optiscalerUpscaler !== '', {
+    sub: true,
+    requiresOptiscaler: true,
+  }),
+  richDesc('optiscalerFgInput', 'optiscaler', (c) => c.options.optiscalerFgInput !== '', {
+    sub: true,
+    requiresOptiscaler: true,
+  }),
+  richDesc('optiscalerFgOutput', 'optiscaler', (c) => c.options.optiscalerFgOutput !== '', {
+    sub: true,
+    requiresOptiscaler: true,
+    requiresParent: (o) => o.optiscalerFgInput !== '' && o.optiscalerFgInput !== 'NvngxFG',
+  }),
+  simpleDesc(
+    'optiscalerFgEnabled',
+    'optiscaler',
+    'FrameGen.Enabled=true',
+    (c) => c.options.optiscalerFgEnabled,
+    {
+      sub: true,
+      requiresOptiscaler: true,
+      requiresParent: (o) => o.optiscalerFgInput !== '' && o.optiscalerFgInput !== 'NvngxFG',
+    },
+  ),
+  simpleDesc(
+    'optiscalerHudFix',
+    'optiscaler',
+    'OptiFG.HUDFix=true',
+    (c) => c.options.optiscalerHudFix,
+    {
+      sub: true,
+      requiresOptiscaler: true,
+      requiresParent: (o) => o.optiscalerFgInput === 'Upscaler',
+    },
+  ),
+  richDesc(
+    'optiscalerDisableHudless',
+    'optiscaler',
+    (c) => c.options.optiscalerDisableHudless !== '',
+    {
+      sub: true,
+      requiresOptiscaler: true,
+      requiresParent: (o) => o.optiscalerFgInput !== '' || o.protonUseAnrFg,
+    },
+  ),
+  simpleDesc(
+    'optiscalerShowFps',
+    'optiscaler',
+    'Menu.ShowFps=true',
+    (c) => c.options.optiscalerShowFps,
+    { sub: true, requiresOptiscaler: true },
+  ),
+  simpleDesc(
+    'optiscalerDisableOverlay',
+    'optiscaler',
+    'Menu.OverlayMenu=false',
+    (c) => c.options.optiscalerDisableOverlay,
+    { sub: true, requiresOptiscaler: true },
+  ),
+  richDesc(
+    'optiscalerExtraConfig',
+    'optiscaler',
+    (c) => c.options.optiscalerExtraConfig.trim().length > 0,
+    { sub: true, requiresOptiscaler: true },
+  ),
+  simpleDesc(
+    'protonUseAnrFg',
+    'optiscaler',
+    'PROTON_OPTISCALER_CONFIG=... (Apex Neural Rendering FG)',
+    (c) => c.options.protonUseAnrFg,
+  ),
+  simpleDesc(
+    'protonUpscalerUpgrade',
+    'optiscaler',
+    'PROTON_UPSCALER_UPGRADE=1',
+    (c) => c.options.protonUpscalerUpgrade,
+  ),
+  simpleDesc(
+    'protonUpscalerInfo',
+    'optiscaler',
+    'PROTON_UPSCALER_INFO=1',
+    (c) => c.options.protonUpscalerInfo,
+  ),
   simpleDesc(
     'protonFsr4Upgrade',
-    'proton',
+    'optiscaler',
     'PROTON_FSR4_UPGRADE=1',
     (c) => c.options.protonFsr4Upgrade && !c.options.protonFsr4Rdna3Upgrade,
   ),
-  simpleDesc('protonFsr4Rdna3Upgrade', 'proton', 'PROTON_FSR4_RDNA3_UPGRADE=1', (c) => c.options.protonFsr4Rdna3Upgrade),
-  simpleDesc('protonMlfgUpgrade', 'proton', 'PROTON_MLFG_UPGRADE=1', (c) => c.options.protonMlfgUpgrade),
-  simpleDesc('protonXessUpgrade', 'proton', 'PROTON_XESS_UPGRADE=1', (c) => c.options.protonXessUpgrade),
-  simpleDesc('protonEnableNvapi', 'proton', 'PROTON_ENABLE_NVAPI=1', (c) => c.options.protonEnableNvapi),
-  simpleDesc('protonDlssUpgrade', 'proton', 'PROTON_DLSS_UPGRADE=1', (c) => c.options.protonDlssUpgrade),
-  simpleDesc('protonEnableNgxUpdater', 'proton', 'PROTON_ENABLE_NGX_UPDATER=1', (c) => c.options.protonEnableNgxUpdater),
-  simpleDesc('protonDlssIndicator', 'proton', 'PROTON_DLSS_INDICATOR=1', (c) => c.options.protonDlssIndicator),
+  simpleDesc(
+    'protonFsr4Rdna3Upgrade',
+    'optiscaler',
+    'PROTON_FSR4_RDNA3_UPGRADE=1',
+    (c) => c.options.protonFsr4Rdna3Upgrade,
+  ),
+  simpleDesc(
+    'protonMlfgUpgrade',
+    'optiscaler',
+    'PROTON_MLFG_UPGRADE=1',
+    (c) => c.options.protonMlfgUpgrade,
+  ),
+  simpleDesc(
+    'protonXessUpgrade',
+    'optiscaler',
+    'PROTON_XESS_UPGRADE=1',
+    (c) => c.options.protonXessUpgrade,
+  ),
+  simpleDesc(
+    'protonEnableNvapi',
+    'optiscaler',
+    'PROTON_ENABLE_NVAPI=1',
+    (c) => c.options.protonEnableNvapi,
+  ),
+  simpleDesc(
+    'protonDlssUpgrade',
+    'optiscaler',
+    'PROTON_DLSS_UPGRADE=1',
+    (c) => c.options.protonDlssUpgrade,
+  ),
+  simpleDesc(
+    'protonEnableNgxUpdater',
+    'optiscaler',
+    'PROTON_ENABLE_NGX_UPDATER=1',
+    (c) => c.options.protonEnableNgxUpdater,
+  ),
+  simpleDesc(
+    'protonDlssIndicator',
+    'optiscaler',
+    'PROTON_DLSS_INDICATOR=1',
+    (c) => c.options.protonDlssIndicator,
+  ),
+
+  // Official Proton / GE-Proton & Compatibility
   simpleDesc('protonHideNvidiaGpu', 'proton', 'PROTON_HIDE_NVIDIA_GPU=1', (c) => c.options.protonHideNvidiaGpu),
   simpleDesc(
     'enableWayland',
@@ -291,6 +419,9 @@ function isEffectiveActive(descriptor: OptionDescriptor, ctx: ActiveCheckContext
   if (descriptor.requiresGamescope && !ctx.options.gamescopeEnabled) {
     return false;
   }
+  if (descriptor.requiresOptiscaler && resolveEffectiveOptiscalerMode(ctx.options) === '') {
+    return false;
+  }
   if (descriptor.requiresParent && !descriptor.requiresParent(ctx.options)) {
     return false;
   }
@@ -311,10 +442,13 @@ export function filterOptionDescriptors(params: FilterOptionsParams): FilteredOp
   const ctx: ActiveCheckContext = { options, extraArgs, customPrefixArgs };
   const tokens = normalizeSearchText(query).split(/\s+/).filter(Boolean);
   const hasQuery = tokens.length > 0;
+  const optiscalerActive = resolveEffectiveOptiscalerMode(options) !== '';
 
   const result: FilteredOptionItem[] = [];
   let hasLockedGamescopeMatch = false;
   let hasGamescopeRoot = false;
+  let hasLockedOptiscalerMatch = false;
+  let hasOptiscalerRoot = false;
 
   for (const descriptor of OPTION_DESCRIPTORS) {
     if (isGlobalView && descriptor.section === 'extras') continue;
@@ -326,6 +460,11 @@ export function filterOptionDescriptors(params: FilterOptionsParams): FilteredOp
 
     const lockedByGamescope = Boolean(descriptor.requiresGamescope && !options.gamescopeEnabled);
     if (lockedByGamescope && !hasQuery) {
+      continue;
+    }
+
+    const lockedByOptiscaler = Boolean(descriptor.requiresOptiscaler && !optiscalerActive);
+    if (lockedByOptiscaler && !hasQuery) {
       continue;
     }
 
@@ -344,11 +483,18 @@ export function filterOptionDescriptors(params: FilterOptionsParams): FilteredOp
     if (lockedByGamescope) {
       hasLockedGamescopeMatch = true;
     }
+    if (descriptor.key === 'protonUseOptiscaler') {
+      hasOptiscalerRoot = true;
+    }
+    if (lockedByOptiscaler) {
+      hasLockedOptiscalerMatch = true;
+    }
 
     result.push({
       descriptor,
       active,
       lockedByGamescope,
+      lockedByOptiscaler,
     });
   }
 
@@ -361,6 +507,26 @@ export function filterOptionDescriptors(params: FilterOptionsParams): FilteredOp
         descriptor: gamescopeRoot,
         active: options.gamescopeEnabled,
         lockedByGamescope: false,
+        lockedByOptiscaler: false,
+      };
+      if (insertAt >= 0) {
+        result.splice(insertAt, 0, rootItem);
+      } else {
+        result.push(rootItem);
+      }
+    }
+  }
+
+  // Surface Automatic OptiScaler right before matching locked OptiScaler sub-options during search.
+  if (hasQuery && hasLockedOptiscalerMatch && !hasOptiscalerRoot && category !== 'active') {
+    const optiscalerRoot = OPTION_DESCRIPTORS.find((d) => d.key === 'protonUseOptiscaler');
+    if (optiscalerRoot) {
+      const insertAt = result.findIndex((item) => item.descriptor.section === 'optiscaler');
+      const rootItem: FilteredOptionItem = {
+        descriptor: optiscalerRoot,
+        active: optiscalerActive,
+        lockedByGamescope: false,
+        lockedByOptiscaler: false,
       };
       if (insertAt >= 0) {
         result.splice(insertAt, 0, rootItem);
@@ -382,6 +548,7 @@ export function countActiveBySection(
   const ctx: ActiveCheckContext = { options, extraArgs, customPrefixArgs };
   const counts: Record<OptionDescriptorSection, number> = {
     salkim: 0,
+    optiscaler: 0,
     proton: 0,
     performance: 0,
     gamescope: 0,
@@ -406,6 +573,7 @@ export function countActiveDescriptors(
   const counts = countActiveBySection(options, extraArgs, customPrefixArgs, isGlobalView);
   return (
     counts.salkim +
+    counts.optiscaler +
     counts.proton +
     counts.performance +
     counts.gamescope +

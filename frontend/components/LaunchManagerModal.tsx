@@ -15,7 +15,11 @@ import {
   GAMESCOPE_UNFOCUSED_FPS_PRESETS,
   getGamescopeDisplayOptions,
   getGamescopeFilterOptions,
+  getOptiscalerDisableHudlessOptions,
+  getOptiscalerFgInputOptions,
+  getOptiscalerFgOutputOptions,
   getOptiscalerOptions,
+  getOptiscalerUpscalerOptions,
   getProtonHudOptions,
   getSectionsMeta,
   REFRESH_RATE_PRESETS,
@@ -26,6 +30,7 @@ import {
   countActiveOptionsBySection,
   hasDllOverridePreset,
   resetOptionsPreservingDefaults,
+  resolveEffectiveOptiscalerMode,
   sumSectionCounts,
   toggleDllOverridePreset,
 } from '../domain/commandBuilder';
@@ -83,6 +88,23 @@ import {
   setSteamLaunchOptions,
 } from '../services/steamApps';
 import {
+  ArrowLeftIcon,
+  CheckIcon,
+  CopyIcon,
+  EditIcon,
+  ErrorIcon,
+  GlobeIcon,
+  InfoIcon,
+  RefreshIcon,
+  ResetIcon,
+  SearchIcon,
+  SectionIcon,
+  SlidersIcon,
+  SuccessIcon,
+  TerminalPromptIcon,
+  WarningIcon,
+} from './Icons';
+import {
   OptionDropdownRow,
   OptionPresetNumberRow,
   OptionResolutionRow,
@@ -125,6 +147,10 @@ const BOOLEAN_KEY_MAP: Partial<Record<HelpKey, BooleanOptionKey>> = {
   protonRadv: 'protonRadv',
   protonHudHide: 'protonHudHide',
   protonHudGraphs: 'protonHudGraphs',
+  optiscalerFgEnabled: 'optiscalerFgEnabled',
+  optiscalerHudFix: 'optiscalerHudFix',
+  optiscalerShowFps: 'optiscalerShowFps',
+  optiscalerDisableOverlay: 'optiscalerDisableOverlay',
   protonDxvkLowLatency: 'protonDxvkLowLatency',
   disableWayland: 'disableWayland',
   disablePipewire: 'disablePipewire',
@@ -251,6 +277,22 @@ export function LaunchManagerModal({
   const sectionsMeta = useMemo(() => getSectionsMeta(language), [language]);
   const protonHudOptions = useMemo(() => getProtonHudOptions(language), [language]);
   const optiscalerOptions = useMemo(() => getOptiscalerOptions(language), [language]);
+  const optiscalerUpscalerOptions = useMemo(
+    () => getOptiscalerUpscalerOptions(language),
+    [language],
+  );
+  const optiscalerFgInputOptions = useMemo(
+    () => getOptiscalerFgInputOptions(language),
+    [language],
+  );
+  const optiscalerFgOutputOptions = useMemo(
+    () => getOptiscalerFgOutputOptions(language),
+    [language],
+  );
+  const optiscalerDisableHudlessOptions = useMemo(
+    () => getOptiscalerDisableHudlessOptions(language),
+    [language],
+  );
   const gamescopeDisplayOptions = useMemo(() => getGamescopeDisplayOptions(language), [language]);
   const gamescopeFilterOptions = useMemo(() => getGamescopeFilterOptions(language), [language]);
 
@@ -557,12 +599,65 @@ export function LaunchManagerModal({
       }
       if (patch.protonUseAnrFg === true) {
         next.protonUseOptiscaler = 'nightly';
-      } else if (
-        patch.protonUseOptiscaler !== undefined &&
-        patch.protonUseOptiscaler !== 'nightly'
-      ) {
-        next.protonUseAnrFg = false;
+        if (prev.optiscalerFgInput === '') {
+          next.optiscalerFgInput = 'NvngxFG';
+          if (prev.optiscalerDisableHudless === '') {
+            next.optiscalerDisableHudless = 'false';
+          }
+        } else if (prev.optiscalerFgInput !== 'NvngxFG' && prev.optiscalerFgOutput === '') {
+          next.optiscalerFgOutput = 'DLSSG';
+        }
       }
+
+      if (patch.protonUseOptiscaler === '') {
+        next.protonUseAnrFg = false;
+      } else if (patch.protonUseOptiscaler === '1') {
+        next.protonUseAnrFg = false;
+        if (next.optiscalerFgInput === 'NvngxFG' || next.optiscalerFgInput === 'XeFG') {
+          next.optiscalerFgInput = '';
+        }
+        if (next.optiscalerFgOutput === 'DLSSG') {
+          next.optiscalerFgOutput = '';
+        }
+      }
+
+      if (patch.optiscalerFgInput !== undefined) {
+        if (patch.optiscalerFgInput === '') {
+          next.optiscalerFgOutput = '';
+          next.optiscalerFgEnabled = false;
+          next.optiscalerHudFix = false;
+          next.optiscalerDisableHudless = '';
+        } else if (patch.optiscalerFgInput === 'NvngxFG') {
+          next.protonUseOptiscaler = 'nightly';
+          next.optiscalerFgOutput = '';
+          next.optiscalerFgEnabled = false;
+          next.optiscalerHudFix = false;
+        } else if (patch.optiscalerFgInput === 'XeFG') {
+          next.protonUseOptiscaler = 'nightly';
+          next.optiscalerHudFix = false;
+          if (prev.optiscalerFgOutput === '') {
+            next.optiscalerFgOutput = 'FSRFG';
+          }
+        } else if (patch.optiscalerFgInput === 'Upscaler') {
+          if (prev.optiscalerFgInput !== 'Upscaler') {
+            next.optiscalerFgEnabled = true;
+            if (prev.optiscalerFgOutput === '') {
+              next.optiscalerFgOutput = 'FSRFG';
+            }
+          }
+        } else {
+          // DLSSG or FSRFG
+          next.optiscalerHudFix = false;
+          if (prev.optiscalerFgOutput === '') {
+            next.optiscalerFgOutput = 'FSRFG';
+          }
+        }
+      }
+
+      if (next.optiscalerFgOutput === 'DLSSG') {
+        next.protonUseOptiscaler = 'nightly';
+      }
+
       return next;
     };
 
@@ -1018,12 +1113,12 @@ export function LaunchManagerModal({
   const showSectionHeadings = effectiveCategory === 'all' || effectiveCategory === 'active';
 
   const renderOptionRow = (item: FilteredOptionItem): ReactNode => {
-    const { descriptor, active, lockedByGamescope } = item;
+    const { descriptor, active, lockedByGamescope, lockedByOptiscaler } = item;
     const key = descriptor.key;
     const title = descriptor.getTitle(language);
     const flagHint = descriptor.getFlagHint(language);
     const sectionLabel = showSectionHeadings ? getSectionTitle(descriptor.section) : undefined;
-    const rowDisabled = controlsReadOnly || lockedByGamescope;
+    const rowDisabled = controlsReadOnly || lockedByGamescope || lockedByOptiscaler;
 
     const shared = {
       title,
@@ -1034,6 +1129,7 @@ export function LaunchManagerModal({
       active,
       sub: descriptor.sub,
       lockedByGamescope,
+      lockedByOptiscaler,
     };
 
     const boolField = BOOLEAN_KEY_MAP[key];
@@ -1072,9 +1168,69 @@ export function LaunchManagerModal({
             key={key}
             {...shared}
             disabled={rowDisabled}
-            value={activeOptions.protonUseAnrFg ? 'nightly' : activeOptions.protonUseOptiscaler}
+            value={resolveEffectiveOptiscalerMode(activeOptions)}
             options={optiscalerOptions}
             onChange={(val) => updateActiveOptions({ protonUseOptiscaler: val })}
+          />
+        );
+
+      case 'optiscalerUpscaler':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.optiscalerUpscaler}
+            options={optiscalerUpscalerOptions}
+            onChange={(val) => updateActiveOptions({ optiscalerUpscaler: val })}
+          />
+        );
+
+      case 'optiscalerFgInput':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.optiscalerFgInput}
+            options={optiscalerFgInputOptions}
+            onChange={(val) => updateActiveOptions({ optiscalerFgInput: val })}
+          />
+        );
+
+      case 'optiscalerFgOutput':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.optiscalerFgOutput}
+            options={optiscalerFgOutputOptions}
+            onChange={(val) => updateActiveOptions({ optiscalerFgOutput: val })}
+          />
+        );
+
+      case 'optiscalerDisableHudless':
+        return (
+          <OptionDropdownRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.optiscalerDisableHudless}
+            options={optiscalerDisableHudlessOptions}
+            onChange={(val) => updateActiveOptions({ optiscalerDisableHudless: val })}
+          />
+        );
+
+      case 'optiscalerExtraConfig':
+        return (
+          <OptionTextRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled}
+            value={activeOptions.optiscalerExtraConfig}
+            placeholder={m.options.optiscalerExtraConfig.placeholder}
+            onChange={(val) => updateActiveOptions({ optiscalerExtraConfig: val })}
           />
         );
 
@@ -1433,21 +1589,46 @@ export function LaunchManagerModal({
       activeOptions.mangohud &&
       activeOptions.gamescopeMangoApp,
   );
+  const anrFgOutputMismatch = Boolean(
+    showConflicts &&
+      activeOptions.protonUseAnrFg &&
+      activeOptions.optiscalerFgInput !== '' &&
+      activeOptions.optiscalerFgInput !== 'NvngxFG' &&
+      activeOptions.optiscalerFgOutput !== 'DLSSG',
+  );
   const globalBoundCount = getGlobalBoundAppIds(store).length;
   const previewValue = manualPreviewEdit ? manualPreviewText : generatedPreview;
 
-  const headerSubtitle = loading
-    ? m.loadingText
-    : isGlobalView
-      ? m.subtitleGlobal(activeCount, globalBoundCount)
-      : appMode === 'disabled'
-        ? `${m.subtitleAppDisabled(appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`
-        : `${m.subtitleApp(activeCount, m.modes[appMode], appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`;
+  const activeCategoryMeta = useMemo(() => {
+    if (searchQuery.trim() || effectiveCategory === 'all' || effectiveCategory === 'active') {
+      return null;
+    }
+    if (effectiveCategory === 'extras') {
+      return {
+        section: 'extras' as CategoryFilterId,
+        title: m.extrasPane.title,
+        subtitle: m.extrasPane.subtitle,
+      };
+    }
+    const sec = sectionsMeta.find((s) => s.id === effectiveCategory);
+    if (!sec) return null;
+    return {
+      section: sec.id as CategoryFilterId,
+      title: sec.title,
+      subtitle: sec.subtitle,
+    };
+  }, [searchQuery, effectiveCategory, m.extrasPane, sectionsMeta]);
+
+  const globalSummaryPills = useMemo(
+    () => m.subtitleGlobal(activeCount, globalBoundCount).split(' · ').filter(Boolean),
+    [m, activeCount, globalBoundCount],
+  );
 
   const hasBanners = Boolean(
     (!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
       hudConflict ||
       mangoGamescopeConflict ||
+      anrFgOutputMismatch ||
       banner,
   );
 
@@ -1468,9 +1649,48 @@ export function LaunchManagerModal({
         <style>{MODAL_STYLES}</style>
 
         <header className="plm-header">
-          <div className="plm-header-text">
-            <h2 className="plm-header-title">{isGlobalView ? m.globalTitle : gameName}</h2>
-            <p className="plm-header-sub">{headerSubtitle}</p>
+          <div className="plm-header-identity">
+            <div className="plm-header-badge-icon">
+              {isGlobalView ? <GlobeIcon /> : <SlidersIcon />}
+            </div>
+            <div className="plm-header-text">
+              <h2 className="plm-header-title">{isGlobalView ? m.globalTitle : gameName}</h2>
+              {loading ? (
+                <p className="plm-header-sub">{m.loadingText}</p>
+              ) : isGlobalView ? (
+                <div className="plm-header-pills">
+                  {globalSummaryPills.map((pill, idx) => (
+                    <span
+                      key={idx}
+                      className={`plm-meta-pill ${idx === 0 ? 'plm-meta-pill--blue' : ''}`.trim()}
+                    >
+                      {pill}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="plm-header-pills">
+                  {appMode === 'disabled' ? (
+                    <span className="plm-meta-pill plm-meta-pill--amber">{m.modes.disabled}</span>
+                  ) : (
+                    <>
+                      <span className="plm-meta-pill plm-meta-pill--blue">
+                        {ui.settingsPanel.activeOptionsCount(activeCount)}
+                      </span>
+                      <span
+                        className={`plm-meta-pill ${appMode === 'custom' ? 'plm-meta-pill--green' : ''}`.trim()}
+                      >
+                        {m.modes[appMode]}
+                      </span>
+                    </>
+                  )}
+                  <span className="plm-meta-pill plm-meta-pill--neutral">AppID {appId ?? 0}</span>
+                  {faugusCtx && (
+                    <span className="plm-meta-pill plm-meta-pill--faugus">{m.faugusBadge}</span>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="plm-header-right">
@@ -1513,7 +1733,10 @@ export function LaunchManagerModal({
                     data-active={isActive ? 'true' : 'false'}
                     onClick={() => selectCategory(sec.id)}
                   >
-                    <span className="plm-nav-item-label">{sec.shortTitle}</span>
+                    <span className="plm-nav-item-left">
+                      <SectionIcon section={sec.id} className="plm-nav-icon" />
+                      <span className="plm-nav-item-label">{sec.shortTitle}</span>
+                    </span>
                     {count > 0 && (
                       <span className="plm-nav-count plm-nav-count--active">{count}</span>
                     )}
@@ -1530,7 +1753,10 @@ export function LaunchManagerModal({
                   data-active={effectiveCategory === 'extras' ? 'true' : 'false'}
                   onClick={() => selectCategory('extras')}
                 >
-                  <span className="plm-nav-item-label">{m.extrasTabTitle}</span>
+                  <span className="plm-nav-item-left">
+                    <SectionIcon section="extras" className="plm-nav-icon" />
+                    <span className="plm-nav-item-label">{m.extrasTabTitle}</span>
+                  </span>
                   {sectionActiveCounts.extras > 0 && (
                     <span className="plm-nav-count plm-nav-count--active">
                       {sectionActiveCounts.extras}
@@ -1549,7 +1775,10 @@ export function LaunchManagerModal({
                 data-active={effectiveCategory === 'active' ? 'true' : 'false'}
                 onClick={() => selectCategory('active')}
               >
-                <span className="plm-nav-item-label">{m.activeOnly}</span>
+                <span className="plm-nav-item-left">
+                  <SectionIcon section="active" className="plm-nav-icon" />
+                  <span className="plm-nav-item-label">{m.activeOnly}</span>
+                </span>
                 <span
                   className={`plm-nav-count ${activeCount > 0 ? 'plm-nav-count--active' : ''}`.trim()}
                 >
@@ -1565,7 +1794,10 @@ export function LaunchManagerModal({
                 data-active={effectiveCategory === 'all' ? 'true' : 'false'}
                 onClick={() => selectCategory('all')}
               >
-                <span className="plm-nav-item-label">{m.allCategories}</span>
+                <span className="plm-nav-item-left">
+                  <SectionIcon section="all" className="plm-nav-icon" />
+                  <span className="plm-nav-item-label">{m.allCategories}</span>
+                </span>
                 <span className="plm-nav-count">{allVisibleCount}</span>
               </button>
             </div>
@@ -1580,7 +1812,12 @@ export function LaunchManagerModal({
                     setViewContext(isGlobalView ? 'app' : 'global');
                   }}
                 >
-                  {isGlobalView ? m.backToGame : m.editGlobalProfile}
+                  {isGlobalView ? (
+                    <ArrowLeftIcon className="plm-nav-action-icon" />
+                  ) : (
+                    <GlobeIcon className="plm-nav-action-icon" />
+                  )}
+                  <span>{isGlobalView ? m.backToGame : m.editGlobalProfile}</span>
                 </button>
               )}
               {!isGlobalView && appId && (
@@ -1590,7 +1827,8 @@ export function LaunchManagerModal({
                   disabled={loading || saving}
                   onClick={handleReimportFromSteam}
                 >
-                  {faugusCtx ? m.reimportFaugus : m.reimportSteam}
+                  <RefreshIcon className="plm-nav-action-icon" />
+                  <span>{faugusCtx ? m.reimportFaugus : m.reimportSteam}</span>
                 </button>
               )}
               <button
@@ -1599,7 +1837,8 @@ export function LaunchManagerModal({
                 disabled={loading || saving || controlsReadOnly}
                 onClick={handleReset}
               >
-                {m.resetOptions}
+                <ResetIcon className="plm-nav-action-icon" />
+                <span>{m.resetOptions}</span>
               </button>
             </div>
           </aside>
@@ -1607,6 +1846,7 @@ export function LaunchManagerModal({
           <section className="plm-main">
             <div className="plm-toolbar">
               <div className="plm-search-wrap">
+                <SearchIcon className="plm-search-icon" />
                 <input
                   type="text"
                   className="plm-search-input"
@@ -1644,6 +1884,7 @@ export function LaunchManagerModal({
               <div className="plm-banners">
                 {!loading && !isGlobalView && appMode === 'global' && (
                   <div className="plm-banner plm-banner--info">
+                    <InfoIcon className="plm-banner-icon" />
                     <span className="plm-banner-text">
                       {m.banners.globalInheritPrefix}{' '}
                       <strong>{m.banners.globalProfileStrong}</strong>{' '}
@@ -1663,24 +1904,38 @@ export function LaunchManagerModal({
 
                 {!loading && !isGlobalView && appMode === 'disabled' && (
                   <div className="plm-banner plm-banner--warn">
+                    <WarningIcon className="plm-banner-icon" />
                     <span className="plm-banner-text">{m.banners.disabledMode}</span>
                   </div>
                 )}
 
                 {hudConflict && (
                   <div className="plm-banner plm-banner--warn">
+                    <WarningIcon className="plm-banner-icon" />
                     <span className="plm-banner-text">{m.banners.hudConflict}</span>
                   </div>
                 )}
 
                 {mangoGamescopeConflict && (
                   <div className="plm-banner plm-banner--warn">
+                    <WarningIcon className="plm-banner-icon" />
                     <span className="plm-banner-text">{m.banners.mangoGamescopeConflict}</span>
+                  </div>
+                )}
+
+                {anrFgOutputMismatch && (
+                  <div className="plm-banner plm-banner--warn">
+                    <WarningIcon className="plm-banner-icon" />
+                    <span className="plm-banner-text">{m.banners.anrFgOutputMismatch}</span>
                   </div>
                 )}
 
                 {banner && (
                   <div className={`plm-banner plm-banner--${banner.type}`}>
+                    {banner.type === 'info' && <InfoIcon className="plm-banner-icon" />}
+                    {banner.type === 'warn' && <WarningIcon className="plm-banner-icon" />}
+                    {banner.type === 'success' && <SuccessIcon className="plm-banner-icon" />}
+                    {banner.type === 'error' && <ErrorIcon className="plm-banner-icon" />}
                     <span className="plm-banner-text">{banner.text}</span>
                     <button
                       type="button"
@@ -1703,23 +1958,37 @@ export function LaunchManagerModal({
                 </div>
               ) : (
                 <>
-                  {filteredItems.map((item, idx) => {
-                    const sec = item.descriptor.section;
-                    const needsHeading = showSectionHeadings && sec !== lastRenderedSection;
-                    lastRenderedSection = sec;
-                    return (
-                      <Fragment key={item.descriptor.key}>
-                        {needsHeading && (
-                          <div
-                            className={`plm-section-heading ${idx === 0 ? 'plm-section-heading--first' : ''}`.trim()}
-                          >
-                            {getSectionTitle(sec)}
-                          </div>
-                        )}
-                        {renderOptionRow(item)}
-                      </Fragment>
-                    );
-                  })}
+                  {activeCategoryMeta && (
+                    <div className="plm-category-hero">
+                      <div className="plm-category-hero-icon">
+                        <SectionIcon section={activeCategoryMeta.section} />
+                      </div>
+                      <div className="plm-category-hero-text">
+                        <h3 className="plm-category-hero-title">{activeCategoryMeta.title}</h3>
+                        <p className="plm-category-hero-sub">{activeCategoryMeta.subtitle}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="plm-list-items">
+                    {filteredItems.map((item, idx) => {
+                      const sec = item.descriptor.section;
+                      const needsHeading = showSectionHeadings && sec !== lastRenderedSection;
+                      lastRenderedSection = sec;
+                      return (
+                        <Fragment key={item.descriptor.key}>
+                          {needsHeading && (
+                            <div
+                              className={`plm-section-heading ${idx === 0 ? 'plm-section-heading--first' : ''}`.trim()}
+                            >
+                              {getSectionTitle(sec)}
+                            </div>
+                          )}
+                          {renderOptionRow(item)}
+                        </Fragment>
+                      );
+                    })}
+                  </div>
 
                   {effectiveCategory === 'gamescope' &&
                     !activeOptions.gamescopeEnabled &&
@@ -1766,6 +2035,7 @@ export function LaunchManagerModal({
         <footer className="plm-footer">
           {!manualPreviewEdit ? (
             <div className="plm-footer-cmd">
+              <TerminalPromptIcon className="plm-footer-cmd-prefix" />
               <div
                 className={`plm-footer-cmd-text ${previewValue ? '' : 'plm-footer-cmd-text--empty'}`.trim()}
                 title={previewValue || m.footer.noOptionsTitle}
@@ -1779,7 +2049,12 @@ export function LaunchManagerModal({
                 disabled={loading}
                 onClick={handleCopyCommand}
               >
-                {copied ? m.footer.copied : m.footer.copy}
+                {copied ? (
+                  <CheckIcon className="plm-ghost-btn-icon" />
+                ) : (
+                  <CopyIcon className="plm-ghost-btn-icon" />
+                )}
+                <span>{copied ? m.footer.copied : m.footer.copy}</span>
               </button>
               <button
                 type="button"
@@ -1790,11 +2065,13 @@ export function LaunchManagerModal({
                   setManualPreviewEdit(true);
                 }}
               >
-                {m.footer.edit}
+                <EditIcon className="plm-ghost-btn-icon" />
+                <span>{m.footer.edit}</span>
               </button>
             </div>
           ) : (
             <div className="plm-footer-cmd">
+              <TerminalPromptIcon className="plm-footer-cmd-prefix" />
               <input
                 type="text"
                 className="plm-input"
@@ -1844,7 +2121,7 @@ export function LaunchManagerModal({
               </DialogButton>
 
               <DialogButtonPrimary
-                className="plm-footer-btn"
+                className="plm-footer-btn plm-footer-btn--primary"
                 disabled={loading || saving}
                 onClick={handleSave}
               >

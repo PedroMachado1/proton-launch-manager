@@ -9,10 +9,11 @@ import {
 } from '../frontend/domain/optionList';
 import { createDefaultLaunchOptions } from '../frontend/domain/types';
 
-test('OPTION_DESCRIPTORS cobre todas as 59 chaves de OPTION_HELP_BY_LANG sem duplicatas ou faltas', () => {
+test('OPTION_DESCRIPTORS cobre todas as 68 chaves de OPTION_HELP_BY_LANG sem duplicatas ou faltas', () => {
   const helpKeys = Object.keys(OPTION_HELP_BY_LANG.en) as HelpKey[];
   const descriptorKeys = OPTION_DESCRIPTORS.map((d) => d.key);
 
+  assert.equal(helpKeys.length, 68);
   assert.equal(descriptorKeys.length, helpKeys.length);
   assert.equal(new Set(descriptorKeys).size, helpKeys.length);
 
@@ -83,16 +84,38 @@ test('filtragem por categoria retorna os subconjuntos exatos esperados', () => {
     }).map((item) => item.descriptor.key);
 
   const salkim = byCategory('salkim');
-  assert.equal(salkim.length, 12);
-  assert.ok(salkim.includes('protonUpscalerUpgrade'));
-  assert.ok(salkim.includes('protonUseAnrFg'));
+  assert.equal(salkim.length, 8);
+  assert.ok(salkim.includes('protonRadv'));
   assert.ok(salkim.includes('protonHudHide'));
   assert.ok(salkim.includes('protonHudGraphs'));
   assert.ok(salkim.includes('disablePipewire'));
 
+  // Sem OptiScaler ativo: 12 itens visíveis em optiscaler
+  const optiOff = byCategory('optiscaler');
+  assert.equal(optiOff.length, 12);
+  assert.ok(optiOff.includes('protonUseOptiscaler'));
+  assert.ok(optiOff.includes('protonUseAnrFg'));
+  assert.ok(optiOff.includes('protonUpscalerUpgrade'));
+  assert.ok(optiOff.includes('protonFsr4Upgrade'));
+
+  // Com OptiScaler nightly + OptiFG (Upscaler): todos os 21 itens visíveis
+  options.protonUseOptiscaler = 'nightly';
+  options.optiscalerFgInput = 'Upscaler';
+  const optiOn = byCategory('optiscaler');
+  assert.equal(optiOn.length, 21);
+  assert.ok(optiOn.includes('optiscalerUpscaler'));
+  assert.ok(optiOn.includes('optiscalerFgInput'));
+  assert.ok(optiOn.includes('optiscalerFgOutput'));
+  assert.ok(optiOn.includes('optiscalerFgEnabled'));
+  assert.ok(optiOn.includes('optiscalerHudFix'));
+  assert.ok(optiOn.includes('optiscalerDisableHudless'));
+  assert.ok(optiOn.includes('optiscalerShowFps'));
+  assert.ok(optiOn.includes('optiscalerDisableOverlay'));
+  assert.ok(optiOn.includes('optiscalerExtraConfig'));
+
   const proton = byCategory('proton');
-  assert.equal(proton.length, 21);
-  assert.ok(proton.includes('protonFsr4Upgrade'));
+  assert.equal(proton.length, 13);
+  assert.ok(proton.includes('protonHideNvidiaGpu'));
   assert.ok(proton.includes('protonLog'));
 
   const performance = byCategory('performance');
@@ -116,7 +139,7 @@ test('filtragem por categoria retorna os subconjuntos exatos esperados', () => {
   assert.deepEqual(extras, ['extraArgs', 'customPrefixArgs']);
 
   const all = byCategory('all');
-  assert.equal(all.length, 59);
+  assert.equal(all.length, 68);
 });
 
 test('busca multi-termo funciona sem diferenciar maiúsculas em título, flag, descrição e seção (en e pt-BR)', () => {
@@ -306,8 +329,8 @@ test('categoria active e countActiveDescriptors detectam corretamente todos os t
   const activeKeys = activeItems.map((i) => i.descriptor.key);
   assert.deepEqual(activeKeys, [
     'protonRadv',
-    'protonUseOptiscaler',
     'waylandPrimaryMonitor',
+    'protonUseOptiscaler',
     'dxvkFrameRate',
     'gamescopeEnabled',
     'gamescopeInternalResolution',
@@ -336,8 +359,8 @@ test('categoria active e countActiveDescriptors detectam corretamente todos os t
     activeNoGs.map((i) => i.descriptor.key),
     [
       'protonRadv',
-      'protonUseOptiscaler',
       'waylandPrimaryMonitor',
+      'protonUseOptiscaler',
       'dxvkFrameRate',
       'wineDllOverrides',
     ],
@@ -360,8 +383,9 @@ test('countActiveBySection calcula contagens por seção compatíveis com countA
 
   const appCounts = countActiveBySection(options, '-dx11', 'FOO=1', false);
   assert.deepEqual(appCounts, {
-    salkim: 3,
-    proton: 1,
+    salkim: 2,
+    optiscaler: 2,
+    proton: 0,
     performance: 2,
     gamescope: 3,
     mods: 1,
@@ -372,8 +396,9 @@ test('countActiveBySection calcula contagens por seção compatíveis com countA
 
   const globalCounts = countActiveBySection(options, '-dx11', 'FOO=1', true);
   assert.deepEqual(globalCounts, {
-    salkim: 3,
-    proton: 1,
+    salkim: 2,
+    optiscaler: 2,
+    proton: 0,
     performance: 2,
     gamescope: 3,
     mods: 1,
@@ -386,4 +411,73 @@ test('countActiveBySection calcula contagens por seção compatíveis com countA
   options.gamescopeEnabled = false;
   const noGsCounts = countActiveBySection(options, '', '', false);
   assert.equal(noGsCounts.gamescope, 0);
+});
+
+test('visibilidade condicional e busca travada para sub-opções do OptiScaler', () => {
+  const options = createDefaultLaunchOptions();
+
+  // OptiScaler desligado: busca por ShowFps exibe protonUseOptiscaler acima da sub-opção travada
+  const searchLocked = filterOptionDescriptors({
+    options,
+    category: 'all',
+    query: 'ShowFps',
+    lang: 'en',
+    isGlobalView: false,
+  });
+  assert.deepEqual(
+    searchLocked.map((i) => ({ key: i.descriptor.key, locked: i.lockedByOptiscaler })),
+    [
+      { key: 'protonUseOptiscaler', locked: false },
+      { key: 'optiscalerShowFps', locked: true },
+    ],
+  );
+
+  // Busca por OptiFG também traz o root antes de optiscalerHudFix / optiscalerFgInput
+  const searchOptiFg = filterOptionDescriptors({
+    options,
+    category: 'all',
+    query: 'OptiFG',
+    lang: 'en',
+    isGlobalView: false,
+  });
+  assert.equal(searchOptiFg[0]?.descriptor.key, 'protonUseOptiscaler');
+  assert.equal(searchOptiFg[0]?.lockedByOptiscaler, false);
+  assert.ok(searchOptiFg.some((i) => i.descriptor.key === 'optiscalerFgInput' && i.lockedByOptiscaler));
+
+  // Com OptiScaler ativo e FGInput=NvngxFG: esconde Output, Enabled e HUDfix; mantém DisableHudless
+  options.protonUseOptiscaler = 'nightly';
+  options.optiscalerFgInput = 'NvngxFG';
+  let optiKeys = filterOptionDescriptors({
+    options,
+    category: 'optiscaler',
+    query: '',
+    lang: 'en',
+    isGlobalView: false,
+  }).map((i) => i.descriptor.key);
+  assert.equal(optiKeys.includes('optiscalerFgOutput'), false);
+  assert.equal(optiKeys.includes('optiscalerFgEnabled'), false);
+  assert.equal(optiKeys.includes('optiscalerHudFix'), false);
+  assert.equal(optiKeys.includes('optiscalerDisableHudless'), true);
+
+  // Com FGInput=DLSSG: mostra Output e Enabled; esconde HUDfix
+  options.optiscalerFgInput = 'DLSSG';
+  optiKeys = filterOptionDescriptors({
+    options,
+    category: 'optiscaler',
+    query: '',
+    lang: 'en',
+    isGlobalView: false,
+  }).map((i) => i.descriptor.key);
+  assert.equal(optiKeys.includes('optiscalerFgOutput'), true);
+  assert.equal(optiKeys.includes('optiscalerFgEnabled'), true);
+  assert.equal(optiKeys.includes('optiscalerHudFix'), false);
+  assert.equal(optiKeys.includes('optiscalerDisableHudless'), true);
+
+  // Sub-opções não contam como ativas quando OptiScaler está desligado
+  options.protonUseOptiscaler = '';
+  options.optiscalerShowFps = true;
+  options.optiscalerFgInput = 'Upscaler';
+  options.optiscalerHudFix = true;
+  const countsOff = countActiveBySection(options, '', '', false);
+  assert.equal(countsOff.optiscaler, 0);
 });

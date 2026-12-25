@@ -50,7 +50,7 @@ const ACTION_BAR_CSS = `
   width: auto !important;
   min-width: 0 !important;
   height: 32px;
-  padding: 0 10px !important;
+  padding: 0 11px !important;
   gap: 6px;
   display: inline-flex !important;
   align-items: center;
@@ -59,22 +59,35 @@ const ACTION_BAR_CSS = `
   position: relative;
   white-space: nowrap;
   user-select: none;
-  border-radius: 3px;
-  color: #dcdedf;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .plm-launch-btn--standalone {
-  background: rgba(61, 68, 80, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(28, 37, 49, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .plm-launch-btn--standalone:hover {
-  background: rgba(79, 89, 104, 0.95);
+  background: rgba(38, 50, 66, 0.96);
+  border-color: rgba(102, 192, 244, 0.42);
   color: #ffffff;
+}
+
+.plm-launch-btn[data-active="true"] {
+  border-color: rgba(26, 159, 255, 0.42);
+  background: linear-gradient(135deg, rgba(26, 159, 255, 0.22), rgba(24, 34, 48, 0.92));
+  color: #ffffff;
+}
+
+.plm-launch-btn[data-active="true"]:hover {
+  border-color: rgba(102, 192, 244, 0.62);
+  box-shadow: 0 0 12px rgba(26, 159, 255, 0.2);
 }
 
 .plm-launch-btn__inner {
@@ -88,7 +101,7 @@ const ACTION_BAR_CSS = `
   width: 15px;
   height: 15px;
   flex-shrink: 0;
-  opacity: 0.92;
+  opacity: 0.94;
 }
 
 .plm-launch-btn__label {
@@ -96,10 +109,11 @@ const ACTION_BAR_CSS = `
 }
 
 .plm-launch-btn__badge {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #59bf40;
+  box-shadow: 0 0 7px rgba(89, 191, 64, 0.85);
   display: none;
   flex-shrink: 0;
 }

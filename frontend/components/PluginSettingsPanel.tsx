@@ -2,8 +2,6 @@ import {
   DialogButton,
   DialogButtonPrimary,
   DialogControlsSection,
-  Dropdown,
-  Field,
   Focusable,
   Spinner,
 } from '@steambrew/client';
@@ -24,16 +22,12 @@ import {
   setUiLanguage,
   subscribeProfilesStore,
 } from '../services/profileStorage';
+import { GlobeIcon, RefreshIcon, SlidersIcon } from './Icons';
 import { SIDEBAR_STYLES } from './styles';
 
 export interface PluginSettingsPanelProps {
   onOpenGlobalEditor: () => void;
 }
-
-const LANGUAGE_OPTIONS = [
-  { data: 'en' as UiLanguage, label: 'English (EN)' },
-  { data: 'pt-BR' as UiLanguage, label: 'Português (PT-BR)' },
-];
 
 export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelProps) {
   const [store, setStore] = useState<ProfilesStore>(() => getCachedStore() ?? createDefaultProfilesStore());
@@ -103,78 +97,106 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
     <DialogControlsSection className="plm-side">
       <style>{SIDEBAR_STYLES}</style>
 
-      <Field
-        label={
-          <span className="plm-side-head">
+      <Focusable className="plm-side-card" flow-children="column">
+        <div className="plm-side-head">
+          <span className="plm-side-title-group">
+            <SlidersIcon className="plm-side-title-icon" />
             <span>{strings.globalProfileTitle}</span>
-            <span className="plm-side-pill">{strings.activeOptionsCount(totalGlobalActive)}</span>
           </span>
-        }
-        description={
-          <span className={`plm-side-code ${globalPreview ? '' : 'plm-side-code--muted'}`.trim()}>
-            {globalPreview || strings.noGlobalOptions}
-          </span>
-        }
-        childrenLayout="below"
-        childrenContainerWidth="max"
-        bottomSeparator="standard"
-      >
-        <DialogButtonPrimary onClick={onOpenGlobalEditor}>
+          <span className="plm-side-pill">{strings.activeOptionsCount(totalGlobalActive)}</span>
+        </div>
+
+        <span className={`plm-side-code ${globalPreview ? '' : 'plm-side-code--muted'}`.trim()}>
+          {globalPreview || strings.noGlobalOptions}
+        </span>
+
+        <DialogButtonPrimary
+          className="plm-side-btn plm-side-btn--primary"
+          onClick={onOpenGlobalEditor}
+        >
           {strings.openGlobalEditor}
         </DialogButtonPrimary>
-      </Field>
+      </Focusable>
 
-      <Field
-        label={strings.managedGamesTitle}
-        description={`${strings.statGlobal}: ${globalApps.length} · ${strings.statCustom}: ${customAppsCount} · ${strings.statDisabled}: ${disabledAppsCount}`}
-        childrenLayout="below"
-        childrenContainerWidth="max"
-        bottomSeparator="standard"
-      >
-        <Focusable className="plm-side-actions" flow-children="column">
-          <DialogButton disabled={syncing} onClick={handleSyncAll}>
-            {syncing ? (
-              <span className="plm-side-btn-content">
+      <Focusable className="plm-side-card" flow-children="column">
+        <div className="plm-side-head">
+          <span className="plm-side-title-group">
+            <span>{strings.managedGamesTitle}</span>
+          </span>
+        </div>
+
+        <div className="plm-side-stats">
+          <div className="plm-side-stat">
+            <span className="plm-side-stat-val">{globalApps.length}</span>
+            <span className="plm-side-stat-lbl">{strings.statGlobal}</span>
+          </div>
+          <div className="plm-side-stat">
+            <span className="plm-side-stat-val">{customAppsCount}</span>
+            <span className="plm-side-stat-lbl">{strings.statCustom}</span>
+          </div>
+          <div className="plm-side-stat">
+            <span className="plm-side-stat-val">{disabledAppsCount}</span>
+            <span className="plm-side-stat-lbl">{strings.statDisabled}</span>
+          </div>
+        </div>
+
+        <div className="plm-side-actions">
+          <DialogButton className="plm-side-btn" disabled={syncing} onClick={handleSyncAll}>
+            <span className="plm-side-btn-content">
+              {syncing ? (
                 <Spinner className="plm-spinner" />
-                {strings.syncing}
-              </span>
-            ) : (
-              strings.syncGlobalGames
-            )}
+              ) : (
+                <RefreshIcon className="plm-side-btn-icon" />
+              )}
+              <span>{syncing ? strings.syncing : strings.syncGlobalGames}</span>
+            </span>
           </DialogButton>
           {syncMessage && (
             <p className={`plm-side-msg ${syncError ? 'plm-side-msg--error' : ''}`.trim()}>
               {syncMessage}
             </p>
           )}
-        </Focusable>
-      </Field>
+        </div>
+      </Focusable>
 
-      <Field
-        label={strings.languageLabel}
-        childrenLayout="inline"
-        childrenContainerWidth="fixed"
-        bottomSeparator="standard"
-      >
-        <Dropdown
-          rgOptions={LANGUAGE_OPTIONS}
-          selectedOption={language}
-          onChange={(opt) => handleLanguageChange(opt.data as UiLanguage)}
-        />
-      </Field>
-
-      <Field
-        label={
-          <span className="plm-side-head">
-            <span>{strings.profilesFileTitle}</span>
-            <span className={`plm-side-pill ${fallbackActive ? 'plm-side-pill--warn' : 'plm-side-pill--ok'}`}>
-              {fallbackActive ? strings.localCacheBadge : strings.luaOkBadge}
-            </span>
+      <Focusable className="plm-side-card" flow-children="column">
+        <div className="plm-side-lang-row">
+          <span className="plm-side-title-group">
+            <GlobeIcon className="plm-side-title-icon" />
+            <span>{strings.languageLabel}</span>
           </span>
-        }
-        description={<span className="plm-side-code plm-side-code--muted">{storagePath}</span>}
-        bottomSeparator="none"
-      />
+          <div className="plm-side-seg" role="group" aria-label={strings.languageLabel}>
+            <button
+              type="button"
+              className="plm-side-seg-btn"
+              data-active={language === 'en' ? 'true' : 'false'}
+              onClick={() => handleLanguageChange('en')}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              className="plm-side-seg-btn"
+              data-active={language === 'pt-BR' ? 'true' : 'false'}
+              onClick={() => handleLanguageChange('pt-BR')}
+            >
+              PT
+            </button>
+          </div>
+        </div>
+
+        <div className="plm-side-divider" />
+
+        <div className="plm-side-head">
+          <span className="plm-side-title-group">
+            <span>{strings.profilesFileTitle}</span>
+          </span>
+          <span className={`plm-side-pill ${fallbackActive ? 'plm-side-pill--warn' : 'plm-side-pill--ok'}`}>
+            {fallbackActive ? strings.localCacheBadge : strings.luaOkBadge}
+          </span>
+        </div>
+        <span className="plm-side-code plm-side-code--muted">{storagePath}</span>
+      </Focusable>
     </DialogControlsSection>
   );
 }

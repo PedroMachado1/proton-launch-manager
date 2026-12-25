@@ -8,7 +8,11 @@ import {
   type GamescopeDisplayMode,
   type GamescopeUpscaleFilter,
   type LaunchOptionsConfig,
+  type OptiScalerFgInput,
+  type OptiScalerFgOutput,
   type OptiScalerMode,
+  type OptiScalerTriBool,
+  type OptiScalerUpscaler,
   type ProfilesStore,
   type ProtonHudLevel,
   type UiLanguage,
@@ -35,6 +39,30 @@ function normalizeHudLevel(value: unknown): ProtonHudLevel {
 
 function normalizeOptiscaler(value: unknown): OptiScalerMode {
   return value === '1' || value === 'nightly' ? value : '';
+}
+
+function normalizeOptiscalerUpscaler(value: unknown): OptiScalerUpscaler {
+  return value === 'fsr31' || value === 'xess' || value === 'dlss' || value === 'fsr22'
+    ? value
+    : '';
+}
+
+function normalizeOptiscalerFgInput(value: unknown): OptiScalerFgInput {
+  return value === 'Upscaler' ||
+    value === 'NvngxFG' ||
+    value === 'DLSSG' ||
+    value === 'FSRFG' ||
+    value === 'XeFG'
+    ? value
+    : '';
+}
+
+function normalizeOptiscalerFgOutput(value: unknown): OptiScalerFgOutput {
+  return value === 'FSRFG' || value === 'XeFG' || value === 'DLSSG' ? value : '';
+}
+
+function normalizeOptiscalerTriBool(value: unknown): OptiScalerTriBool {
+  return value === 'false' || value === 'true' ? value : '';
 }
 
 function normalizeDisplayMode(value: unknown): GamescopeDisplayMode {
@@ -74,9 +102,41 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     : asBoolean(obj.protonFsr4Upgrade, defaults.protonFsr4Upgrade);
 
   const protonUseAnrFg = asBoolean(obj.protonUseAnrFg, defaults.protonUseAnrFg);
+  let optiscalerFgInput = normalizeOptiscalerFgInput(obj.optiscalerFgInput);
+  let optiscalerDisableHudless = normalizeOptiscalerTriBool(obj.optiscalerDisableHudless);
+
+  // Migration for legacy v1.4.x profiles where ANR FG implied NvngxFG + DisableHudless=false.
+  if (protonUseAnrFg && obj.optiscalerFgInput === undefined) {
+    optiscalerFgInput = 'NvngxFG';
+    if (obj.optiscalerDisableHudless === undefined) {
+      optiscalerDisableHudless = 'false';
+    }
+  }
+
+  let optiscalerFgOutput = normalizeOptiscalerFgOutput(obj.optiscalerFgOutput);
+  let optiscalerFgEnabled = asBoolean(obj.optiscalerFgEnabled, defaults.optiscalerFgEnabled);
+  let optiscalerHudFix = asBoolean(obj.optiscalerHudFix, defaults.optiscalerHudFix);
+
+  if (optiscalerFgInput === 'NvngxFG') {
+    optiscalerFgOutput = '';
+    optiscalerFgEnabled = false;
+    optiscalerHudFix = false;
+  } else if (optiscalerFgInput !== 'Upscaler') {
+    optiscalerHudFix = false;
+  }
+
+  const needsNightly =
+    protonUseAnrFg ||
+    optiscalerFgInput === 'NvngxFG' ||
+    optiscalerFgInput === 'XeFG' ||
+    (optiscalerFgInput !== '' && optiscalerFgOutput === 'DLSSG');
+
+  const rawOptiscaler = normalizeOptiscaler(obj.protonUseOptiscaler);
   const protonUseOptiscaler: OptiScalerMode = protonUseAnrFg
     ? 'nightly'
-    : normalizeOptiscaler(obj.protonUseOptiscaler);
+    : rawOptiscaler === '1' && needsNightly
+      ? 'nightly'
+      : rawOptiscaler;
 
   return {
     protonUpscalerUpgrade: asBoolean(obj.protonUpscalerUpgrade, defaults.protonUpscalerUpgrade),
@@ -87,6 +147,18 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     protonHudGraphs: asBoolean(obj.protonHudGraphs, defaults.protonHudGraphs),
     protonUseOptiscaler,
     protonUseAnrFg,
+    optiscalerUpscaler: normalizeOptiscalerUpscaler(obj.optiscalerUpscaler),
+    optiscalerFgInput,
+    optiscalerFgOutput,
+    optiscalerFgEnabled,
+    optiscalerHudFix,
+    optiscalerDisableHudless,
+    optiscalerShowFps: asBoolean(obj.optiscalerShowFps, defaults.optiscalerShowFps),
+    optiscalerDisableOverlay: asBoolean(
+      obj.optiscalerDisableOverlay,
+      defaults.optiscalerDisableOverlay,
+    ),
+    optiscalerExtraConfig: asString(obj.optiscalerExtraConfig, defaults.optiscalerExtraConfig),
     protonDxvkLowLatency: asBoolean(obj.protonDxvkLowLatency, defaults.protonDxvkLowLatency),
     waylandPrimaryMonitor: asString(obj.waylandPrimaryMonitor, defaults.waylandPrimaryMonitor),
     disableWayland,

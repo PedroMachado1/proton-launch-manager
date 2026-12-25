@@ -1,5 +1,5 @@
 import { Dropdown, Toggle } from '@steambrew/client';
-import { Fragment, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   getOptionHelp,
   getResolutionPresets,
@@ -9,6 +9,7 @@ import {
 import { detectResolutionPreset } from '../domain/commandParser';
 import { getUiStrings } from '../domain/i18n';
 import type { UiLanguage } from '../domain/types';
+import { ChevronDownIcon } from './Icons';
 
 export interface BaseOptionRowProps {
   title: string;
@@ -20,6 +21,7 @@ export interface BaseOptionRowProps {
   disabled?: boolean;
   sub?: boolean;
   lockedByGamescope?: boolean;
+  lockedByOptiscaler?: boolean;
 }
 
 interface OptionRowShellProps extends BaseOptionRowProps {
@@ -37,6 +39,7 @@ function OptionRowShell({
   disabled = false,
   sub = false,
   lockedByGamescope = false,
+  lockedByOptiscaler = false,
   control,
   below,
 }: OptionRowShellProps) {
@@ -54,7 +57,11 @@ function OptionRowShell({
     );
   }
   if (sectionLabel) {
-    metaItems.push(<span key="section">{sectionLabel}</span>);
+    metaItems.push(
+      <span key="section" className="plm-row-section-tag">
+        {sectionLabel}
+      </span>,
+    );
   }
   if (flagHint) {
     metaItems.push(
@@ -67,6 +74,13 @@ function OptionRowShell({
     metaItems.push(
       <span key="locked" className="plm-row-locked-tag">
         {m.rowRequiresGamescope}
+      </span>,
+    );
+  }
+  if (lockedByOptiscaler) {
+    metaItems.push(
+      <span key="locked-opti" className="plm-row-locked-tag">
+        {m.rowRequiresOptiscaler}
       </span>,
     );
   }
@@ -84,14 +98,7 @@ function OptionRowShell({
             {helpEntry.warning && <span className="plm-row-warn-tag">{m.rowWarningBadge}</span>}
           </div>
 
-          <div className="plm-row-meta">
-            {metaItems.map((node, idx) => (
-              <Fragment key={idx}>
-                {idx > 0 && <span aria-hidden="true">·</span>}
-                {node}
-              </Fragment>
-            ))}
-          </div>
+          <div className="plm-row-meta">{metaItems}</div>
 
           <div className="plm-row-desc-wrap">
             <p
@@ -106,7 +113,8 @@ function OptionRowShell({
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen((prev) => !prev)}
             >
-              {detailsOpen ? m.rowLessDetails : m.rowMoreDetails}
+              <span>{detailsOpen ? m.rowLessDetails : m.rowMoreDetails}</span>
+              <ChevronDownIcon className="plm-row-details-chevron" />
             </button>
           </div>
         </div>

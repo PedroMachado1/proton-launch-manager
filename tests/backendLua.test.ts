@@ -252,7 +252,7 @@ local bad_res = backend.install_anr({ appId = 100, libraryPath = steam_lib, libr
 assert(bad_res.ok == false and tostring(bad_res.error):find("SHA%-256"), "expected sha256 error, got: " .. tostring(bad_res.error))
 bad_sha_mode = false
 
--- 2) Install App 100 (downloads once, edits OptiScaler.ini preserving comments)
+-- 2) Install App 100 (downloads once, does NOT modify OptiScaler.ini)
 http_downloads = 0
 local res1 = backend.install_anr({ appId = 100, libraryPath = steam_lib, libraryPaths = { steam_lib } })
 assert(res1.ok == true, "install 100 failed: " .. tostring(res1.error))
@@ -261,9 +261,9 @@ assert(http_downloads == 1, "expected 1 download, got " .. tostring(http_downloa
 
 local ini_after = io.open(steam_lib .. "/steamapps/compatdata/100/pfx/drive_c/windows/system32/umu/OptiScaler.ini", "rb"):read("*a")
 assert(ini_after:find("; keep this", 1, true), "comment lost")
-assert(ini_after:find("FGInput=nvngxfg", 1, true), "FGInput missing")
-assert(ini_after:find("FGNvngxReplacement=Apex Neural Rendering FG", 1, true), "FGNvngxReplacement missing")
-assert(ini_after:find("DisableHudless=false", 1, true), "DisableHudless missing")
+assert(ini_after:find("FGInput=auto", 1, true), "FGInput should remain auto on install")
+assert(ini_after:find("DisableHudless=true", 1, true), "DisableHudless should remain true on install")
+assert(not ini_after:find("FGNvngxReplacement=", 1, true), "install_anr must not write FGNvngxReplacement into OptiScaler.ini")
 
 -- Customize nr_fg.ini and reinstall -> must preserve user config
 local cfg_path = res1.installedPath .. "/dlssg/nr_fg.ini"
@@ -281,11 +281,22 @@ assert(http_downloads == 1, "expected shared cache reuse (1 download), got " .. 
 local guard = backend.reconcile_anr({ libraryPaths = {}, installedAppIds = {} })
 assert(guard.ok == true and guard.skipped == true and guard.remainingCount == 2)
 
--- 5) Remove App 100 -> restores OptiScaler.ini (drops newly added FGNvngxReplacement), keeps shared cache
+-- 5) Simulate legacy v1.4.x install record with before snapshot -> remove_anr must restore OptiScaler.ini, keeping shared cache
+local legacy_ini = steam_lib .. "/steamapps/compatdata/100/pfx/drive_c/windows/system32/umu/OptiScaler.ini"
+local lf = assert(io.open(legacy_ini, "wb"))
+lf:write("; top comment\\n[FrameGen]\\n; keep this\\nFGInput=nvngxfg\\nFGNvngxReplacement=Apex Neural Rendering FG\\nDisableHudless=false\\n\\n[Upscalers]\\nDx12Upscaler=fsr31\\n")
+lf:close()
+local rf = assert(io.open(res1.installedPath .. "/nr_fg_install.json", "wb"))
+rf:write(json_mod.encode({
+	optiscaler_ini = legacy_ini,
+	ini_existed = true,
+	before = { FGInput = "auto", FGNvngxReplacement = "", DisableHudless = "true" },
+}))
+rf:close()
 local rem1 = backend.remove_anr({ appId = 100, libraryPaths = { steam_lib } })
 assert(rem1.ok == true and rem1.prunedCache == false and rem1.installedCount == 1)
 assert(not fs_mod.exists(res1.installedPath), "App 100 ANR folder should be deleted")
-local ini_restored = io.open(steam_lib .. "/steamapps/compatdata/100/pfx/drive_c/windows/system32/umu/OptiScaler.ini", "rb"):read("*a")
+local ini_restored = io.open(legacy_ini, "rb"):read("*a")
 assert(ini_restored:find("FGInput=auto", 1, true), "FGInput not restored")
 assert(ini_restored:find("DisableHudless=true", 1, true), "DisableHudless not restored")
 assert(not ini_restored:find("FGNvngxReplacement=", 1, true), "FGNvngxReplacement should be removed on restore")

@@ -49,6 +49,7 @@ export interface UiStrings {
     closeNoticeAria: string;
     rowActive: string;
     rowRequiresGamescope: string;
+    rowRequiresOptiscaler: string;
     rowMoreDetails: string;
     rowLessDetails: string;
     rowWarningBadge: string;
@@ -63,6 +64,7 @@ export interface UiStrings {
       disabledMode: string;
       hudConflict: string;
       mangoGamescopeConflict: string;
+      anrFgOutputMismatch: string;
       importedFromSteam: string;
       importedFromFaugus: string;
       manualArgsPreserved: (args: string) => string;
@@ -116,6 +118,15 @@ export interface UiStrings {
       protonRadv: string;
       protonUseOptiscaler: { title: string; flagHint: string };
       protonUseAnrFg: string;
+      optiscalerUpscaler: { title: string; flagHint: string };
+      optiscalerFgInput: { title: string; flagHint: string };
+      optiscalerFgOutput: { title: string; flagHint: string };
+      optiscalerFgEnabled: string;
+      optiscalerHudFix: string;
+      optiscalerDisableHudless: { title: string; flagHint: string };
+      optiscalerShowFps: string;
+      optiscalerDisableOverlay: string;
+      optiscalerExtraConfig: { title: string; flagHint: string; placeholder: string };
       protonHudLevel: { title: string; flagHint: string };
       protonHudHide: string;
       protonHudGraphs: string;
@@ -269,6 +280,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       closeNoticeAria: 'Dismiss notice',
       rowActive: 'Active',
       rowRequiresGamescope: 'Requires Gamescope',
+      rowRequiresOptiscaler: 'Requires OptiScaler',
       rowMoreDetails: 'Details',
       rowLessDetails: 'Hide details',
       rowWarningBadge: 'Warning',
@@ -284,6 +296,8 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         hudConflict: 'PROTON_HUD is active alongside MangoHud / --mangoapp (duplicate overlays).',
         mangoGamescopeConflict:
           'Both MangoHud wrapper and Gamescope --mangoapp are active — disable the MangoHud wrapper when using --mangoapp.',
+        anrFgOutputMismatch:
+          'ANR FG is active, but only takes effect with FG Input = DLSSG via Nvngx or FG Output = DLSSG.',
         importedFromSteam: 'Existing Steam Launch Options were imported automatically, preserving extra arguments.',
         importedFromFaugus: 'Existing Faugus launch options were imported automatically.',
         manualArgsPreserved: (args) =>
@@ -345,6 +359,31 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
           flagHint: 'PROTON_USE_OPTISCALER=<value>',
         },
         protonUseAnrFg: 'ANR FG (Apex Neural Rendering Beta)',
+        optiscalerUpscaler: {
+          title: 'Default Upscaler',
+          flagHint: 'Upscalers.*Upscaler=<value>',
+        },
+        optiscalerFgInput: {
+          title: 'Frame Gen Input',
+          flagHint: 'FrameGen.FGInput=<value>',
+        },
+        optiscalerFgOutput: {
+          title: 'Frame Gen Output',
+          flagHint: 'FrameGen.FGOutput=<value>',
+        },
+        optiscalerFgEnabled: 'Start Frame Gen Enabled',
+        optiscalerHudFix: 'OptiFG HUDfix (Protect UI)',
+        optiscalerDisableHudless: {
+          title: 'HUDless Mode',
+          flagHint: 'FrameGen.DisableHudless=<value>',
+        },
+        optiscalerShowFps: 'OptiScaler FPS Overlay',
+        optiscalerDisableOverlay: 'Hide OptiScaler Menu (Insert)',
+        optiscalerExtraConfig: {
+          title: 'Extra Overrides (.ini)',
+          flagHint: 'PROTON_OPTISCALER_CONFIG="..."',
+          placeholder: 'e.g. Spoofing.Dxgi=true;Framerate.FramerateLimit=120',
+        },
         protonHudLevel: {
           title: 'Proton Salkim Native HUD',
           flagHint: 'PROTON_HUD=<value>',
@@ -536,6 +575,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       closeNoticeAria: 'Fechar aviso',
       rowActive: 'Ativa',
       rowRequiresGamescope: 'Requer Gamescope',
+      rowRequiresOptiscaler: 'Requer OptiScaler',
       rowMoreDetails: 'Detalhes',
       rowLessDetails: 'Ocultar detalhes',
       rowWarningBadge: 'Aviso',
@@ -551,6 +591,8 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         hudConflict: 'PROTON_HUD está ativo junto com MangoHud / --mangoapp (overlays duplicados).',
         mangoGamescopeConflict:
           'MangoHud e Gamescope --mangoapp estão ambos ativos — desative o wrapper MangoHud ao usar --mangoapp.',
+        anrFgOutputMismatch:
+          'ANR FG está ativo, mas só entra em ação com FG Input = DLSSG via Nvngx ou FG Output = DLSSG.',
         importedFromSteam: 'Opções existentes da Steam importadas automaticamente, preservando argumentos extras.',
         importedFromFaugus: 'Opções existentes do Faugus importadas automaticamente.',
         manualArgsPreserved: (args) =>
@@ -612,6 +654,31 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
           flagHint: 'PROTON_USE_OPTISCALER=<valor>',
         },
         protonUseAnrFg: 'ANR FG (Apex Neural Rendering Beta)',
+        optiscalerUpscaler: {
+          title: 'Upscaler Padrão',
+          flagHint: 'Upscalers.*Upscaler=<valor>',
+        },
+        optiscalerFgInput: {
+          title: 'Frame Gen Input',
+          flagHint: 'FrameGen.FGInput=<valor>',
+        },
+        optiscalerFgOutput: {
+          title: 'Frame Gen Output',
+          flagHint: 'FrameGen.FGOutput=<valor>',
+        },
+        optiscalerFgEnabled: 'Iniciar Frame Gen Ativado',
+        optiscalerHudFix: 'OptiFG HUDfix (Proteger UI)',
+        optiscalerDisableHudless: {
+          title: 'Modo HUDless',
+          flagHint: 'FrameGen.DisableHudless=<valor>',
+        },
+        optiscalerShowFps: 'Overlay de FPS do OptiScaler',
+        optiscalerDisableOverlay: 'Ocultar Menu OptiScaler (Insert)',
+        optiscalerExtraConfig: {
+          title: 'Overrides Extras (.ini)',
+          flagHint: 'PROTON_OPTISCALER_CONFIG="..."',
+          placeholder: 'Ex: Spoofing.Dxgi=true;Framerate.FramerateLimit=120',
+        },
         protonHudLevel: {
           title: 'HUD Nativo do Proton Salkim',
           flagHint: 'PROTON_HUD=<valor>',

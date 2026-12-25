@@ -103,6 +103,8 @@ test('parseFaugusGameToCommand converte launch_arguments, game_arguments, toggle
   assert.equal(parsed.hasManagedFlags, true);
   assert.equal(parsed.options.protonUseOptiscaler, 'nightly');
   assert.equal(parsed.options.protonUseAnrFg, true);
+  assert.equal(parsed.options.optiscalerFgInput, 'NvngxFG');
+  assert.equal(parsed.options.optiscalerExtraConfig, 'Upscalers.Dx12Upscaler=fsr31');
   assert.equal(parsed.options.gamescopeEnabled, true);
   assert.equal(parsed.options.gamescopeInternalWidth, '2560');
   assert.equal(parsed.options.gamescopeOutputWidth, '1920');
@@ -110,7 +112,7 @@ test('parseFaugusGameToCommand converte launch_arguments, game_arguments, toggle
   assert.equal(parsed.options.mangohud, true);
   assert.equal(parsed.options.enableWayland, true);
   assert.equal(parsed.options.protonUseWow64, true);
-  assert.equal(parsed.customPrefixArgs, 'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31"');
+  assert.equal(parsed.customPrefixArgs, '');
   assert.equal(parsed.extraArgs, '-dx12 -novid');
 
   // Migração de prefixo legado da Steam quando launch_arguments está vazio
@@ -139,7 +141,7 @@ test('buildFaugusLaunchFields gera launchArguments e gameArguments sem %command%
   });
   assert.equal(
     active.launchArguments,
-    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" WINEDLLOVERRIDES="dinput8=n,b" gamemoderun gamescope -W 1920 -H 1080 --',
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=NvngxFG;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false;Upscalers.Dx12Upscaler=fsr31" WINEDLLOVERRIDES="dinput8=n,b" gamemoderun gamescope -W 1920 -H 1080 --',
   );
   assert.equal(active.gameArguments, '-dx12 -novid');
   assert.equal(active.launchArguments.includes('%command%'), false);

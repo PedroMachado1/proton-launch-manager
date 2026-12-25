@@ -8,11 +8,25 @@ export type ProtonHudLevel = '' | '1' | '2' | '3' | '4' | '5';
 
 export type OptiScalerMode = '' | '1' | 'nightly';
 
+export type OptiScalerUpscaler = '' | 'fsr31' | 'xess' | 'dlss' | 'fsr22';
+
+export type OptiScalerFgInput = '' | 'Upscaler' | 'NvngxFG' | 'DLSSG' | 'FSRFG' | 'XeFG';
+
+export type OptiScalerFgOutput = '' | 'FSRFG' | 'XeFG' | 'DLSSG';
+
+export type OptiScalerTriBool = '' | 'false' | 'true';
+
 export type GamescopeDisplayMode = '' | 'fullscreen' | 'borderless';
 
 export type GamescopeUpscaleFilter = '' | 'linear' | 'nearest' | 'fsr' | 'nis';
 
-export type OptionSectionId = 'salkim' | 'proton' | 'performance' | 'gamescope' | 'mods';
+export type OptionSectionId =
+  | 'salkim'
+  | 'optiscaler'
+  | 'proton'
+  | 'performance'
+  | 'gamescope'
+  | 'mods';
 
 export interface LaunchOptionsConfig {
   // Seção A: Proton Wineland (Salkim)
@@ -24,6 +38,15 @@ export interface LaunchOptionsConfig {
   protonHudGraphs: boolean;
   protonUseOptiscaler: OptiScalerMode;
   protonUseAnrFg: boolean;
+  optiscalerUpscaler: OptiScalerUpscaler;
+  optiscalerFgInput: OptiScalerFgInput;
+  optiscalerFgOutput: OptiScalerFgOutput;
+  optiscalerFgEnabled: boolean;
+  optiscalerHudFix: boolean;
+  optiscalerDisableHudless: OptiScalerTriBool;
+  optiscalerShowFps: boolean;
+  optiscalerDisableOverlay: boolean;
+  optiscalerExtraConfig: string;
   protonDxvkLowLatency: boolean;
   waylandPrimaryMonitor: string;
   disableWayland: boolean;
@@ -126,6 +149,15 @@ export function createDefaultLaunchOptions(): LaunchOptionsConfig {
     protonHudGraphs: false,
     protonUseOptiscaler: '',
     protonUseAnrFg: false,
+    optiscalerUpscaler: '',
+    optiscalerFgInput: '',
+    optiscalerFgOutput: '',
+    optiscalerFgEnabled: false,
+    optiscalerHudFix: false,
+    optiscalerDisableHudless: '',
+    optiscalerShowFps: false,
+    optiscalerDisableOverlay: false,
+    optiscalerExtraConfig: '',
     protonDxvkLowLatency: false,
     waylandPrimaryMonitor: '',
     disableWayland: false,
