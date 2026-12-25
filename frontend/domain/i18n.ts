@@ -290,6 +290,11 @@ export interface UiStrings {
     restartTitle: string;
     restartDesc: string;
     restartBtn: string;
+    restartingBtn: string;
+    restartUnavailableError: string;
+    restartBlockedError: string;
+    restartNoResponseError: string;
+    restartFailedError: (msg: string) => string;
     backendErrorTitle: string;
     loadingState: string;
     stages: {
@@ -692,6 +697,11 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       restartTitle: 'Restart Steam to apply changes',
       restartDesc: 'Steam only detects added or removed Proton folders when it starts.',
       restartBtn: 'Restart Steam',
+      restartingBtn: 'Restarting…',
+      restartUnavailableError: 'Steam restart API is unavailable in this window. Close and reopen Steam manually.',
+      restartBlockedError: 'Steam could not restart right now (a game or sync may still be running). Close it and try again, or restart Steam manually.',
+      restartNoResponseError: 'Steam did not respond to the automatic restart request. Please close and reopen Steam manually.',
+      restartFailedError: (msg) => `Could not restart Steam automatically: ${msg}. Please close and reopen Steam manually.`,
       backendErrorTitle: 'Proton Manager backend unavailable',
       loadingState: 'Loading installed Proton builds…',
       stages: {
@@ -1098,6 +1108,11 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       restartTitle: 'Reinicie a Steam para aplicar as alterações',
       restartDesc: 'A Steam só detecta pastas de Proton adicionadas ou removidas ao iniciar.',
       restartBtn: 'Reiniciar Steam',
+      restartingBtn: 'Reiniciando…',
+      restartUnavailableError: 'A API de reinício da Steam não está disponível nesta janela. Feche e abra a Steam manualmente.',
+      restartBlockedError: 'A Steam não pôde reiniciar agora (verifique se há um jogo ou sincronização ativa). Feche-o e tente novamente ou reinicie manualmente.',
+      restartNoResponseError: 'A Steam não respondeu ao pedido de reinício automático. Feche e abra a Steam manualmente.',
+      restartFailedError: (msg) => `Não foi possível reiniciar a Steam automaticamente: ${msg}. Feche e abra a Steam manualmente.`,
       backendErrorTitle: 'Backend do Gerenciador de Proton indisponível',
       loadingState: 'Carregando builds de Proton instalados…',
       stages: {

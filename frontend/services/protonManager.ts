@@ -2,12 +2,15 @@ import { callable, toaster } from '@steambrew/client';
 import { getUiStrings } from '../domain/i18n';
 import {
   asList,
+  requestSteamRestart,
   type ProtonActionResponse,
   type ProtonFamily,
   type ProtonManagerSettings,
   type ProtonManagerState,
   type ProtonRelease,
   type ProtonReleasesResponse,
+  type SteamRestartHost,
+  type SteamRestartResult,
 } from '../domain/protonManager';
 import { getCurrentLanguage, parseRpcPayload } from './profileStorage';
 
@@ -322,13 +325,28 @@ export function cancelProtonJob(
   );
 }
 
-export function restartSteamClient(): void {
-  try {
-    const startRestart = (window as any).SteamClient?.User?.StartRestart;
-    if (typeof startRestart === 'function') {
-      startRestart(false);
-    }
-  } catch (err) {
-    console.warn('[ProtonLaunchManager] Failed to restart Steam client:', err);
+export async function restartSteamClient(opts?: {
+  targetWindow?: Window;
+  parentWindow?: Window;
+}): Promise<SteamRestartResult> {
+  const popupDesktopWin = (
+    Reflect.get(globalThis, 'g_PopupManager') as
+      | { GetExistingPopup?: (name: string) => { window?: Window } | undefined }
+      | undefined
+  )?.GetExistingPopup?.('SP Desktop_uid0')?.window;
+
+  const hosts: Array<SteamRestartHost | null | undefined> = [
+    globalThis as unknown as SteamRestartHost,
+    typeof window !== 'undefined' ? (window as unknown as SteamRestartHost) : undefined,
+    opts?.parentWindow as unknown as SteamRestartHost | undefined,
+    opts?.targetWindow as unknown as SteamRestartHost | undefined,
+    (opts?.targetWindow as unknown as { opener?: SteamRestartHost } | undefined)?.opener,
+    popupDesktopWin as unknown as SteamRestartHost | undefined,
+  ];
+
+  const res = await requestSteamRestart(hosts);
+  if (!res.ok) {
+    console.warn('[ProtonLaunchManager] Steam restart failed:', res);
   }
+  return res;
 }

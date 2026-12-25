@@ -166,3 +166,227 @@ export function countManagedProtons(state: ProtonManagerState | null | undefined
   const ge = countFamily(state.families.ge);
   return { ge, salkim, total: salkim + ge };
 }
+
+export type SteamRestartResult =
+  | { ok: true; method: 'already_shutting_down' | 'StartRestart(false)' | 'StartRestart(true)' }
+  | { ok: false; reason: 'unavailable' | 'blocked' | 'threw' | 'no_response'; error?: string; appId?: number };
+
+export interface SteamRestartHost {
+  SteamClient?: {
+    User?: {
+      StartRestart?: (force: boolean) => unknown;
+      RegisterForShutdownStart?: (
+        cb: (...args: any[]) => void,
+      ) => { unregister?: () => void; Unregister?: () => void } | void;
+      RegisterForShutdownFailed?: (
+        cb: (state: number, appid: number, success: boolean) => void,
+      ) => { unregister?: () => void; Unregister?: () => void } | void;
+    };
+  };
+  SteamUIStore?: {
+    BIsShuttingDown?: () => boolean;
+    RunningApps?: unknown[];
+    MainRunningApp?: unknown;
+  };
+}
+
+export interface RequestSteamRestartOptions {
+  gracefulWaitMs?: number;
+  forceWaitMs?: number;
+  pollIntervalMs?: number;
+}
+
+export async function requestSteamRestart(
+  hosts: Array<SteamRestartHost | null | undefined>,
+  opts: RequestSteamRestartOptions = {},
+): Promise<SteamRestartResult> {
+  const uniqueHosts = Array.from(
+    new Set(hosts.filter((h): h is SteamRestartHost => Boolean(h && typeof h === 'object'))),
+  );
+
+  const isShuttingDown = (): boolean => {
+    for (const host of uniqueHosts) {
+      try {
+        if (
+          typeof host.SteamUIStore?.BIsShuttingDown === 'function' &&
+          host.SteamUIStore.BIsShuttingDown() === true
+        ) {
+          return true;
+        }
+      } catch {
+        // Ignore cross-window or disposed store errors.
+      }
+    }
+    return false;
+  };
+
+  const hasRunningApps = (): boolean => {
+    for (const host of uniqueHosts) {
+      try {
+        const running = host.SteamUIStore?.RunningApps;
+        if (Array.isArray(running) && running.length > 0) return true;
+        if (host.SteamUIStore?.MainRunningApp != null) return true;
+      } catch {
+        // Ignore cross-window or disposed store errors.
+      }
+    }
+    return false;
+  };
+
+  if (isShuttingDown()) {
+    return { ok: true, method: 'already_shutting_down' };
+  }
+
+  let targetUser: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> | undefined;
+  for (const host of uniqueHosts) {
+    const user = host.SteamClient?.User;
+    if (user && typeof user === 'object' && typeof user.StartRestart === 'function') {
+      targetUser = user;
+      break;
+    }
+  }
+
+  if (!targetUser) {
+    return {
+      ok: false,
+      reason: 'unavailable',
+      error: 'SteamClient.User.StartRestart is unavailable.',
+    };
+  }
+
+  const user = targetUser;
+  let shutdownStarted = false;
+  let shutdownFailed = false;
+  let failedAppId = 0;
+  let wakeWaiter: (() => void) | null = null;
+  let startHandle: { unregister?: () => void; Unregister?: () => void } | void;
+  let failedHandle: { unregister?: () => void; Unregister?: () => void } | void;
+  let startHookRegistered = false;
+
+  const cleanup = () => {
+    try {
+      startHandle?.unregister?.();
+      startHandle?.Unregister?.();
+    } catch {
+      // Ignore cleanup errors from Steam shutdown.
+    }
+    try {
+      failedHandle?.unregister?.();
+      failedHandle?.Unregister?.();
+    } catch {
+      // Ignore cleanup errors from Steam shutdown.
+    }
+    startHandle = undefined;
+    failedHandle = undefined;
+  };
+
+  try {
+    if (typeof user.RegisterForShutdownStart === 'function') {
+      try {
+        startHandle = user.RegisterForShutdownStart(() => {
+          shutdownStarted = true;
+          wakeWaiter?.();
+        });
+        startHookRegistered = true;
+      } catch {
+        startHookRegistered = false;
+      }
+    }
+
+    if (typeof user.RegisterForShutdownFailed === 'function') {
+      try {
+        failedHandle = user.RegisterForShutdownFailed((_state, appid, success) => {
+          if (success !== true) {
+            shutdownFailed = true;
+            failedAppId = typeof appid === 'number' ? appid : 0;
+            wakeWaiter?.();
+          }
+        });
+      } catch {
+        failedHandle = undefined;
+      }
+    }
+
+    const canObserveShutdown =
+      startHookRegistered ||
+      uniqueHosts.some((host) => typeof host.SteamUIStore?.BIsShuttingDown === 'function');
+
+    const invoke = async (force: boolean): Promise<{ ok: true } | { ok: false; error: string }> => {
+      try {
+        const ret = user.StartRestart!(force);
+        if (ret && typeof (ret as PromiseLike<unknown>).then === 'function') {
+          await ret;
+        }
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    };
+
+    const waitForOutcome = (timeoutMs: number): Promise<'started' | 'failed' | 'timeout'> => {
+      if (shutdownStarted || isShuttingDown()) return Promise.resolve('started');
+      if (shutdownFailed) return Promise.resolve('failed');
+
+      const pollIntervalMs = opts.pollIntervalMs ?? 100;
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (outcome: 'started' | 'failed' | 'timeout') => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          clearInterval(poller);
+          if (wakeWaiter === check) wakeWaiter = null;
+          resolve(outcome);
+        };
+        const check = () => {
+          if (shutdownStarted || isShuttingDown()) finish('started');
+          else if (shutdownFailed) finish('failed');
+        };
+        wakeWaiter = check;
+        const poller = setInterval(check, pollIntervalMs);
+        const timer = setTimeout(() => finish('timeout'), timeoutMs);
+      });
+    };
+
+    const first = await invoke(false);
+    if (!first.ok) {
+      return { ok: false, reason: 'threw', error: first.error };
+    }
+
+    if (!canObserveShutdown) {
+      return { ok: true, method: 'StartRestart(false)' };
+    }
+
+    const firstOutcome = await waitForOutcome(opts.gracefulWaitMs ?? 1200);
+    if (firstOutcome === 'started') {
+      return { ok: true, method: 'StartRestart(false)' };
+    }
+    if (firstOutcome === 'failed') {
+      return { ok: false, reason: 'blocked', appId: failedAppId || undefined };
+    }
+
+    if (hasRunningApps()) {
+      return { ok: false, reason: 'blocked' };
+    }
+
+    const second = await invoke(true);
+    if (!second.ok) {
+      return { ok: false, reason: 'threw', error: second.error };
+    }
+
+    const secondOutcome = await waitForOutcome(opts.forceWaitMs ?? 1500);
+    if (secondOutcome === 'started') {
+      return { ok: true, method: 'StartRestart(true)' };
+    }
+    if (secondOutcome === 'failed') {
+      return { ok: false, reason: 'blocked', appId: failedAppId || undefined };
+    }
+
+    return { ok: false, reason: 'no_response' };
+  } finally {
+    cleanup();
+  }
+}

@@ -1750,7 +1750,7 @@ export const MODAL_STYLES = `
 }
 
 .plm-pm-dropdown-wrap {
-  width: 264px;
+  width: 292px;
   flex-shrink: 0;
 }
 

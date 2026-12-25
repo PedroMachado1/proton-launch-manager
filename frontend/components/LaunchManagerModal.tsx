@@ -2038,7 +2038,11 @@ export function LaunchManagerModal({
 
             <div className="plm-list-scroll">
               {isProtonManagerView ? (
-                <ProtonManagerPane language={language} />
+                <ProtonManagerPane
+                  language={language}
+                  parentWindow={parentWindow}
+                  closeModal={closeModal}
+                />
               ) : isCleanupView ? (
                 <div className="plm-cleanup-pane">
                   <div className="plm-category-header">

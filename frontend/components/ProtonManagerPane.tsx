@@ -1,5 +1,5 @@
 import { Dropdown, Spinner } from '@steambrew/client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getUiStrings } from '../domain/i18n';
 import {
   asList,
@@ -34,6 +34,8 @@ import { ErrorIcon, RefreshIcon } from './Icons';
 
 export interface ProtonManagerPaneProps {
   language: UiLanguage;
+  parentWindow?: Window;
+  closeModal?: () => void;
 }
 
 const INITIAL_RELEASES = 15;
@@ -150,7 +152,13 @@ function JobProgressBanner({
   );
 }
 
-export function ProtonManagerPane({ language }: ProtonManagerPaneProps) {
+export function ProtonManagerPane({
+  language,
+  parentWindow,
+  closeModal,
+}: ProtonManagerPaneProps) {
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
   const [state, setState] = useState<ProtonManagerState | null>(() =>
     getCachedProtonManagerState(),
   );
@@ -168,8 +176,16 @@ export function ProtonManagerPane({ language }: ProtonManagerPaneProps) {
     ge: false,
   });
   const [actionError, setActionError] = useState('');
+  const [restarting, setRestarting] = useState(false);
 
   const strings = useMemo(() => getUiStrings(language).protonManager, [language]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const releasePoll = acquireProtonManagerActivePoll();
@@ -378,8 +394,31 @@ export function ProtonManagerPane({ language }: ProtonManagerPaneProps) {
     });
   };
 
+  const handleRestartSteam = () => {
+    setActionError('');
+    setRestarting(true);
+    const targetWindow = paneRef.current?.ownerDocument?.defaultView ?? undefined;
+    void restartSteamClient({ targetWindow, parentWindow }).then((res) => {
+      if (!mountedRef.current) return;
+      setRestarting(false);
+      if (res.ok) {
+        closeModal?.();
+        return;
+      }
+      if (res.reason === 'unavailable') {
+        setActionError(strings.restartUnavailableError);
+      } else if (res.reason === 'blocked') {
+        setActionError(strings.restartBlockedError);
+      } else if (res.reason === 'no_response') {
+        setActionError(strings.restartNoResponseError);
+      } else {
+        setActionError(strings.restartFailedError(res.error || 'unknown error'));
+      }
+    });
+  };
+
   return (
-    <div className="plm-pm-pane">
+    <div ref={paneRef} className="plm-pm-pane">
       <div className="plm-category-header">
         <h3 className="plm-category-title">{strings.title}</h3>
         <p className="plm-category-sub">{strings.subtitle}</p>
@@ -420,10 +459,10 @@ export function ProtonManagerPane({ language }: ProtonManagerPaneProps) {
               <button
                 type="button"
                 className="plm-pm-btn plm-pm-btn--primary"
-                disabled={Boolean(state.job || queue.length > 0)}
-                onClick={restartSteamClient}
+                disabled={Boolean(state.job || queue.length > 0 || restarting)}
+                onClick={handleRestartSteam}
               >
-                {strings.restartBtn}
+                {restarting ? strings.restartingBtn : strings.restartBtn}
               </button>
             </div>
           )}

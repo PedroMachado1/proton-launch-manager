@@ -7,8 +7,10 @@ import {
   formatProtonBytes,
   getProtonOperationStatus,
   hasAnyProtonUpdate,
+  requestSteamRestart,
   sortInstalledTools,
   type ProtonManagerState,
+  type SteamRestartHost,
 } from '../frontend/domain/protonManager';
 
 function makeState(overrides?: Partial<ProtonManagerState>): ProtonManagerState {
@@ -152,4 +154,208 @@ test('i18n protonManager possui mesmas chaves em EN e PT-BR', () => {
     Object.keys(getUiStrings('en').protonManager.salkimVariants).sort(),
     Object.keys(getUiStrings('pt-BR').protonManager.salkimVariants).sort(),
   );
+});
+
+const FAST_RESTART_OPTS = { gracefulWaitMs: 30, forceWaitMs: 30, pollIntervalMs: 10 };
+
+test('requestSteamRestart preserva this === SteamClient.User e desregistra listeners', async () => {
+  let onStart: (() => void) | undefined;
+  let startUnreg = 0;
+  let failedUnreg = 0;
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    RegisterForShutdownStart(cb) {
+      if (this !== user) throw new TypeError('Illegal invocation');
+      onStart = cb;
+      return { unregister: () => { startUnreg += 1; } };
+    },
+    RegisterForShutdownFailed() {
+      if (this !== user) throw new TypeError('Illegal invocation');
+      return { unregister: () => { failedUnreg += 1; } };
+    },
+    StartRestart(force: boolean) {
+      if (this !== user) throw new TypeError('Illegal invocation');
+      assert.equal(force, false);
+      onStart?.();
+    },
+  };
+
+  const res = await requestSteamRestart([{ SteamClient: { User: user } }], FAST_RESTART_OPTS);
+  assert.deepEqual(res, { ok: true, method: 'StartRestart(false)' });
+  assert.equal(startUnreg, 1);
+  assert.equal(failedUnreg, 1);
+});
+
+test('requestSteamRestart faz fallback para StartRestart(true) quando não há resposta e nenhum jogo rodando', async () => {
+  let onStart: (() => void) | undefined;
+  const calls: boolean[] = [];
+  let startUnreg = 0;
+  let failedUnreg = 0;
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    RegisterForShutdownStart(cb) {
+      onStart = cb;
+      return { unregister: () => { startUnreg += 1; } };
+    },
+    RegisterForShutdownFailed() {
+      return { Unregister: () => { failedUnreg += 1; } };
+    },
+    StartRestart(force: boolean) {
+      if (this !== user) throw new TypeError('Illegal invocation');
+      calls.push(force);
+      if (force) onStart?.();
+    },
+  };
+
+  const res = await requestSteamRestart(
+    [{ SteamClient: { User: user }, SteamUIStore: { RunningApps: [] } }],
+    FAST_RESTART_OPTS,
+  );
+  assert.deepEqual(calls, [false, true]);
+  assert.deepEqual(res, { ok: true, method: 'StartRestart(true)' });
+  assert.equal(startUnreg, 1);
+  assert.equal(failedUnreg, 1);
+});
+
+test('requestSteamRestart não escala para StartRestart(true) quando RegisterForShutdownFailed dispara', async () => {
+  let onFailed: ((state: number, appid: number, success: boolean) => void) | undefined;
+  const calls: boolean[] = [];
+  let startUnreg = 0;
+  let failedUnreg = 0;
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    RegisterForShutdownStart() {
+      return { unregister: () => { startUnreg += 1; } };
+    },
+    RegisterForShutdownFailed(cb) {
+      onFailed = cb;
+      return { unregister: () => { failedUnreg += 1; } };
+    },
+    StartRestart(force: boolean) {
+      calls.push(force);
+      onFailed?.(2, 12345, false);
+    },
+  };
+
+  const res = await requestSteamRestart([{ SteamClient: { User: user } }], FAST_RESTART_OPTS);
+  assert.deepEqual(calls, [false]);
+  assert.deepEqual(res, { ok: false, reason: 'blocked', appId: 12345 });
+  assert.equal(startUnreg, 1);
+  assert.equal(failedUnreg, 1);
+});
+
+test('requestSteamRestart não escala para StartRestart(true) quando há jogo em execução', async () => {
+  const calls: boolean[] = [];
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    RegisterForShutdownStart() {
+      return { unregister: () => {} };
+    },
+    RegisterForShutdownFailed() {
+      return { unregister: () => {} };
+    },
+    StartRestart(force: boolean) {
+      calls.push(force);
+    },
+  };
+
+  const res = await requestSteamRestart(
+    [{ SteamClient: { User: user }, SteamUIStore: { RunningApps: [{ appid: 730 }] } }],
+    FAST_RESTART_OPTS,
+  );
+  assert.deepEqual(calls, [false]);
+  assert.deepEqual(res, { ok: false, reason: 'blocked' });
+});
+
+test('requestSteamRestart retorna no_response quando nem false nem true iniciam desligamento', async () => {
+  const calls: boolean[] = [];
+  let startUnreg = 0;
+  let failedUnreg = 0;
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    RegisterForShutdownStart() {
+      return { unregister: () => { startUnreg += 1; } };
+    },
+    RegisterForShutdownFailed() {
+      return { unregister: () => { failedUnreg += 1; } };
+    },
+    StartRestart(force: boolean) {
+      calls.push(force);
+    },
+  };
+
+  const res = await requestSteamRestart([{ SteamClient: { User: user } }], FAST_RESTART_OPTS);
+  assert.deepEqual(calls, [false, true]);
+  assert.deepEqual(res, { ok: false, reason: 'no_response' });
+  assert.equal(startUnreg, 1);
+  assert.equal(failedUnreg, 1);
+});
+
+test('requestSteamRestart captura exceção síncrona e rejeição assíncrona e limpa listeners', async () => {
+  let unregSync = 0;
+  const syncRes = await requestSteamRestart(
+    [{
+      SteamClient: {
+        User: {
+          RegisterForShutdownStart: () => ({ unregister: () => { unregSync += 1; } }),
+          RegisterForShutdownFailed: () => ({ unregister: () => { unregSync += 1; } }),
+          StartRestart: () => { throw new Error('sync boom'); },
+        },
+      },
+    }],
+    FAST_RESTART_OPTS,
+  );
+  assert.deepEqual(syncRes, { ok: false, reason: 'threw', error: 'sync boom' });
+  assert.equal(unregSync, 2);
+
+  let unregAsync = 0;
+  const asyncRes = await requestSteamRestart(
+    [{
+      SteamClient: {
+        User: {
+          RegisterForShutdownStart: () => ({ unregister: () => { unregAsync += 1; } }),
+          RegisterForShutdownFailed: () => ({ unregister: () => { unregAsync += 1; } }),
+          StartRestart: () => Promise.reject(new Error('async boom')),
+        },
+      },
+    }],
+    FAST_RESTART_OPTS,
+  );
+  assert.deepEqual(asyncRes, { ok: false, reason: 'threw', error: 'async boom' });
+  assert.equal(unregAsync, 2);
+});
+
+test('requestSteamRestart retorna unavailable quando nenhuma janela expõe StartRestart', async () => {
+  const res = await requestSteamRestart([null, undefined, {}], FAST_RESTART_OPTS);
+  assert.equal(res.ok, false);
+  if (!res.ok) {
+    assert.equal(res.reason, 'unavailable');
+  }
+});
+
+test('requestSteamRestart usa janela alternativa quando a primeira não possui SteamClient', async () => {
+  let onStart: (() => void) | undefined;
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    RegisterForShutdownStart(cb) {
+      onStart = cb;
+      return { unregister: () => {} };
+    },
+    StartRestart(force: boolean) {
+      if (this !== user) throw new TypeError('Illegal invocation');
+      assert.equal(force, false);
+      onStart?.();
+    },
+  };
+
+  const res = await requestSteamRestart([{}, { SteamClient: { User: user } }], FAST_RESTART_OPTS);
+  assert.deepEqual(res, { ok: true, method: 'StartRestart(false)' });
+});
+
+test('requestSteamRestart resolve imediatamente quando o cliente não expõe observadores de shutdown', async () => {
+  let calledWith: boolean | undefined;
+  const user: NonNullable<NonNullable<SteamRestartHost['SteamClient']>['User']> = {
+    StartRestart(force: boolean) {
+      if (this !== user) throw new TypeError('Illegal invocation');
+      calledWith = force;
+    },
+  };
+
+  const res = await requestSteamRestart([{ SteamClient: { User: user } }], FAST_RESTART_OPTS);
+  assert.equal(calledWith, false);
+  assert.deepEqual(res, { ok: true, method: 'StartRestart(false)' });
 });
