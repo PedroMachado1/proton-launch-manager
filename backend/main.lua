@@ -198,6 +198,110 @@ local function is_valid_sha256(value)
 	return type(value) == "string" and #value == 64 and value:match("^[0-9a-fA-F]+$") ~= nil
 end
 
+local SHA256_K = {
+	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+	0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+	0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+	0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+	0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+	0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+	0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+	0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+}
+
+local function sha256_pure_lua(data)
+	local band = bit.band
+	local bnot = bit.bnot
+	local bxor = bit.bxor
+	local lshift = bit.lshift
+	local rshift = bit.rshift
+	local ror = bit.ror
+	local tobit = bit.tobit
+	local tohex = bit.tohex
+
+	local msg_len = #data
+	local bit_len_lo = msg_len * 8
+	local bit_len_hi = math.floor(bit_len_lo / 4294967296)
+	bit_len_lo = bit_len_lo % 4294967296
+
+	local rem = (msg_len + 9) % 64
+	local pad_zeros = (rem == 0) and 0 or (64 - rem)
+	local len_bytes = string.char(
+		band(rshift(bit_len_hi, 24), 0xff),
+		band(rshift(bit_len_hi, 16), 0xff),
+		band(rshift(bit_len_hi, 8), 0xff),
+		band(bit_len_hi, 0xff),
+		band(rshift(bit_len_lo, 24), 0xff),
+		band(rshift(bit_len_lo, 16), 0xff),
+		band(rshift(bit_len_lo, 8), 0xff),
+		band(bit_len_lo, 0xff)
+	)
+	local padded = data .. "\x80" .. string.rep("\0", pad_zeros) .. len_bytes
+
+	local h0 = tobit(0x6a09e667)
+	local h1 = tobit(0xbb67ae85)
+	local h2 = tobit(0x3c6ef372)
+	local h3 = tobit(0xa54ff53a)
+	local h4 = tobit(0x510e527f)
+	local h5 = tobit(0x9b05688c)
+	local h6 = tobit(0x1f83d9ab)
+	local h7 = tobit(0x5be0cd19)
+
+	local w = {}
+	local byte = string.byte
+	for offset = 1, #padded, 64 do
+		for i = 0, 15 do
+			local p = offset + i * 4
+			local b1, b2, b3, b4 = byte(padded, p, p + 3)
+			w[i + 1] = tobit(lshift(b1, 24) + lshift(b2, 16) + lshift(b3, 8) + b4)
+		end
+		for i = 17, 64 do
+			local v15 = w[i - 15]
+			local v2 = w[i - 2]
+			local s0 = bxor(ror(v15, 7), ror(v15, 18), rshift(v15, 3))
+			local s1 = bxor(ror(v2, 17), ror(v2, 19), rshift(v2, 10))
+			w[i] = tobit(w[i - 16] + s0 + w[i - 7] + s1)
+		end
+
+		local a, b, c, d, e, f, g, h = h0, h1, h2, h3, h4, h5, h6, h7
+		for i = 1, 64 do
+			local S1 = bxor(ror(e, 6), ror(e, 11), ror(e, 25))
+			local ch = bxor(band(e, f), band(bnot(e), g))
+			local temp1 = tobit(h + S1 + ch + SHA256_K[i] + w[i])
+			local S0 = bxor(ror(a, 2), ror(a, 13), ror(a, 22))
+			local maj = bxor(band(a, b), band(a, c), band(b, c))
+			local temp2 = tobit(S0 + maj)
+
+			h = g
+			g = f
+			f = e
+			e = tobit(d + temp1)
+			d = c
+			c = b
+			b = a
+			a = tobit(temp1 + temp2)
+		end
+
+		h0 = tobit(h0 + a)
+		h1 = tobit(h1 + b)
+		h2 = tobit(h2 + c)
+		h3 = tobit(h3 + d)
+		h4 = tobit(h4 + e)
+		h5 = tobit(h5 + f)
+		h6 = tobit(h6 + g)
+		h7 = tobit(h7 + h)
+	end
+
+	return tohex(h0, 8)
+		.. tohex(h1, 8)
+		.. tohex(h2, 8)
+		.. tohex(h3, 8)
+		.. tohex(h4, 8)
+		.. tohex(h5, 8)
+		.. tohex(h6, 8)
+		.. tohex(h7, 8)
+end
+
 local function compute_sha256(path)
 	local out, code = utils.exec("sha256sum " .. shell_quote(path) .. " 2>&1")
 	if code == 0 and type(out) == "string" then
@@ -206,78 +310,660 @@ local function compute_sha256(path)
 			return hash:lower(), nil
 		end
 	end
-	local py_cmd = "python3 -c " .. shell_quote("import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())") .. " " .. shell_quote(path) .. " 2>&1"
-	local py_out, py_code = utils.exec(py_cmd)
-	if py_code == 0 and type(py_out) == "string" then
-		local hash = py_out:match("^([0-9a-fA-F]+)")
-		if is_valid_sha256(hash) then
-			return hash:lower(), nil
+	local bytes, read_err = read_file_bytes(path)
+	if bytes == nil then
+		return nil, "Failed to read file for SHA-256 verification: " .. tostring(read_err)
+	end
+	return sha256_pure_lua(bytes), nil
+end
+
+local CRC32_TABLE = nil
+local function crc32_bytes(data)
+	local band = bit.band
+	local bxor = bit.bxor
+	local rshift = bit.rshift
+	if not CRC32_TABLE then
+		local tbl = {}
+		for i = 0, 255 do
+			local c = i
+			for _ = 1, 8 do
+				if band(c, 1) ~= 0 then
+					c = bxor(rshift(c, 1), 0xedb88320)
+				else
+					c = rshift(c, 1)
+				end
+			end
+			tbl[i] = c
+		end
+		CRC32_TABLE = tbl
+	end
+	local tbl = CRC32_TABLE
+	local crc = -1
+	local byte = string.byte
+	for i = 1, #data do
+		crc = bxor(tbl[band(bxor(crc, byte(data, i)), 0xff)], rshift(crc, 8))
+	end
+	local res = bit.bnot(crc)
+	if res < 0 then
+		res = res + 4294967296
+	end
+	return res
+end
+
+local function read_u16_le(s, i)
+	local b1, b2 = string.byte(s, i, i + 1)
+	if not b2 then
+		return nil
+	end
+	return b1 + b2 * 256
+end
+
+local function read_u32_le(s, i)
+	local b1, b2, b3, b4 = string.byte(s, i, i + 3)
+	if not b4 then
+		return nil
+	end
+	return b1 + b2 * 256 + b3 * 65536 + b4 * 16777216
+end
+
+local INFLATE_PRIMARY_BITS = 9
+local INFLATE_PRIMARY_MASK = 511
+local INFLATE_LEN_BASE = {
+	3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+	35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+}
+local INFLATE_LEN_EXTRA = {
+	0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+	3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+}
+local INFLATE_DIST_BASE = {
+	1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+	257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+}
+local INFLATE_DIST_EXTRA = {
+	0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+	7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+}
+local INFLATE_CL_ORDER = { 17, 18, 19, 1, 9, 8, 10, 7, 11, 6, 12, 5, 13, 4, 14, 3, 15, 2, 16 }
+
+local function build_huffman_table(lengths, num_syms)
+	local count = {}
+	local max_len = 0
+	for l = 1, 15 do
+		count[l] = 0
+	end
+	for sym = 0, num_syms - 1 do
+		local len = lengths[sym + 1] or 0
+		if len < 0 or len > 15 then
+			return nil, "Invalid Huffman code length"
+		end
+		if len > 0 then
+			count[len] = count[len] + 1
+			if len > max_len then
+				max_len = len
+			end
 		end
 	end
-	return nil, "Failed to compute SHA-256 checksum (sha256sum/python3 unavailable or failed)"
+	if max_len == 0 then
+		return { primary = {}, count = count, first_code = {}, first_sym = {}, symbols = {}, max_len = 0 }, nil
+	end
+
+	local next_code = {}
+	local first_code = {}
+	local first_sym = {}
+	local code = 0
+	local sym_idx = 1
+	for l = 1, max_len do
+		code = code * 2
+		first_code[l] = code
+		next_code[l] = code
+		first_sym[l] = sym_idx
+		code = code + count[l]
+		sym_idx = sym_idx + count[l]
+		if code > bit.lshift(1, l) then
+			return nil, "Oversubscribed Huffman tree"
+		end
+	end
+
+	local symbols = {}
+	local offsets = {}
+	for l = 1, max_len do
+		offsets[l] = first_sym[l]
+	end
+	local primary = {}
+	local psize = bit.lshift(1, INFLATE_PRIMARY_BITS)
+	for sym = 0, num_syms - 1 do
+		local len = lengths[sym + 1] or 0
+		if len > 0 then
+			local c = next_code[len]
+			next_code[len] = c + 1
+			symbols[offsets[len]] = sym
+			offsets[len] = offsets[len] + 1
+
+			if len <= INFLATE_PRIMARY_BITS then
+				local rev = 0
+				local tmp = c
+				for _ = 1, len do
+					rev = rev * 2 + bit.band(tmp, 1)
+					tmp = bit.rshift(tmp, 1)
+				end
+				local entry = bit.lshift(sym, 4) + len
+				local step = bit.lshift(1, len)
+				for idx = rev, psize - 1, step do
+					primary[idx + 1] = entry
+				end
+			end
+		end
+	end
+
+	return {
+		primary = primary,
+		count = count,
+		first_code = first_code,
+		first_sym = first_sym,
+		symbols = symbols,
+		max_len = max_len,
+	}, nil
+end
+
+local FIXED_LIT_TABLE = nil
+local FIXED_DIST_TABLE = nil
+
+local function get_fixed_huffman_tables()
+	if not FIXED_LIT_TABLE then
+		local lit_lens = {}
+		for i = 1, 144 do lit_lens[i] = 8 end
+		for i = 145, 256 do lit_lens[i] = 9 end
+		for i = 257, 280 do lit_lens[i] = 7 end
+		for i = 281, 288 do lit_lens[i] = 8 end
+		FIXED_LIT_TABLE = build_huffman_table(lit_lens, 288)
+		local dist_lens = {}
+		for i = 1, 32 do dist_lens[i] = 5 end
+		FIXED_DIST_TABLE = build_huffman_table(dist_lens, 32)
+	end
+	return FIXED_LIT_TABLE, FIXED_DIST_TABLE
+end
+
+local function inflate_raw(src)
+	local band = bit.band
+	local bor = bit.bor
+	local lshift = bit.lshift
+	local rshift = bit.rshift
+	local sbyte = string.byte
+	local schar = string.char
+	local unpack_fn = unpack
+
+	local src_len = #src
+	local pos = 1
+	local bitbuf = 0
+	local bitcount = 0
+
+	local win = {}
+	local win_len = 0
+	local out_chunks = {}
+
+	local function flush_range(start_idx, end_idx)
+		local i = start_idx
+		while i <= end_idx do
+			local chunk_end = i + 4095
+			if chunk_end > end_idx then
+				chunk_end = end_idx
+			end
+			out_chunks[#out_chunks + 1] = schar(unpack_fn(win, i, chunk_end))
+			i = chunk_end + 1
+		end
+	end
+
+	local function maybe_flush_window()
+		if win_len >= 65536 then
+			local flush_n = win_len - 32768
+			flush_range(1, flush_n)
+			for i = 1, 32768 do
+				win[i] = win[flush_n + i]
+			end
+			win_len = 32768
+		end
+	end
+
+	local function read_bits(n)
+		while bitcount < n do
+			if pos > src_len then
+				return nil, "Unexpected end of DEFLATE stream"
+			end
+			bitbuf = bor(bitbuf, lshift(sbyte(src, pos), bitcount))
+			pos = pos + 1
+			bitcount = bitcount + 8
+		end
+		local val = band(bitbuf, lshift(1, n) - 1)
+		bitbuf = rshift(bitbuf, n)
+		bitcount = bitcount - n
+		return val, nil
+	end
+
+	local function align_to_byte()
+		local skip = bitcount % 8
+		if skip > 0 then
+			bitbuf = rshift(bitbuf, skip)
+			bitcount = bitcount - skip
+		end
+	end
+
+	local function read_aligned_byte()
+		if bitcount >= 8 then
+			local b = band(bitbuf, 0xff)
+			bitbuf = rshift(bitbuf, 8)
+			bitcount = bitcount - 8
+			return b, nil
+		end
+		if pos > src_len then
+			return nil, "Unexpected end of DEFLATE stream"
+		end
+		local b = sbyte(src, pos)
+		pos = pos + 1
+		return b, nil
+	end
+
+	local function decode_sym(tbl)
+		while bitcount < INFLATE_PRIMARY_BITS and pos <= src_len do
+			bitbuf = bor(bitbuf, lshift(sbyte(src, pos), bitcount))
+			pos = pos + 1
+			bitcount = bitcount + 8
+		end
+		if bitcount > 0 then
+			local entry = tbl.primary[band(bitbuf, INFLATE_PRIMARY_MASK) + 1]
+			if entry then
+				local len = band(entry, 15)
+				if len <= bitcount then
+					bitbuf = rshift(bitbuf, len)
+					bitcount = bitcount - len
+					return rshift(entry, 4), nil
+				end
+			end
+		end
+		local code = 0
+		for l = 1, tbl.max_len do
+			local b, berr = read_bits(1)
+			if not b then
+				return nil, berr
+			end
+			code = code * 2 + b
+			local cnt = tbl.count[l]
+			local first = tbl.first_code[l]
+			if cnt and cnt > 0 and code >= first and code < first + cnt then
+				return tbl.symbols[tbl.first_sym[l] + (code - first)], nil
+			end
+		end
+		return nil, "Invalid Huffman code in DEFLATE stream"
+	end
+
+	while true do
+		local bfinal, err = read_bits(1)
+		if not bfinal then return nil, err end
+		local btype
+		btype, err = read_bits(2)
+		if not btype then return nil, err end
+
+		if btype == 0 then
+			align_to_byte()
+			local l1, l2, n1, n2
+			l1, err = read_aligned_byte() if not l1 then return nil, err end
+			l2, err = read_aligned_byte() if not l2 then return nil, err end
+			n1, err = read_aligned_byte() if not n1 then return nil, err end
+			n2, err = read_aligned_byte() if not n2 then return nil, err end
+			local len = l1 + l2 * 256
+			local nlen = n1 + n2 * 256
+			if band(len + nlen, 0xffff) ~= 0xffff then
+				return nil, "Invalid stored block length in DEFLATE stream"
+			end
+			for _ = 1, len do
+				local b
+				b, err = read_aligned_byte()
+				if not b then return nil, err end
+				win_len = win_len + 1
+				win[win_len] = b
+				if win_len >= 65536 then
+					maybe_flush_window()
+				end
+			end
+		elseif btype == 1 or btype == 2 then
+			local lit_tbl, dist_tbl
+			if btype == 1 then
+				lit_tbl, dist_tbl = get_fixed_huffman_tables()
+			else
+				local hlit, hdist, hclen
+				hlit, err = read_bits(5) if not hlit then return nil, err end
+				hdist, err = read_bits(5) if not hdist then return nil, err end
+				hclen, err = read_bits(4) if not hclen then return nil, err end
+				hlit = hlit + 257
+				hdist = hdist + 1
+				hclen = hclen + 4
+
+				local cl_lens = {}
+				for i = 1, 19 do cl_lens[i] = 0 end
+				for i = 1, hclen do
+					local v
+					v, err = read_bits(3)
+					if not v then return nil, err end
+					cl_lens[INFLATE_CL_ORDER[i]] = v
+				end
+				local cl_tbl
+				cl_tbl, err = build_huffman_table(cl_lens, 19)
+				if not cl_tbl then return nil, err end
+
+				local all_lens = {}
+				local total = hlit + hdist
+				local idx = 1
+				while idx <= total do
+					local sym
+					sym, err = decode_sym(cl_tbl)
+					if not sym then return nil, err end
+					if sym < 16 then
+						all_lens[idx] = sym
+						idx = idx + 1
+					elseif sym == 16 then
+						if idx == 1 then return nil, "Invalid repeat code in DEFLATE stream" end
+						local rep
+						rep, err = read_bits(2) if not rep then return nil, err end
+						local prev = all_lens[idx - 1]
+						for _ = 1, rep + 3 do
+							all_lens[idx] = prev
+							idx = idx + 1
+						end
+					elseif sym == 17 then
+						local rep
+						rep, err = read_bits(3) if not rep then return nil, err end
+						for _ = 1, rep + 3 do
+							all_lens[idx] = 0
+							idx = idx + 1
+						end
+					elseif sym == 18 then
+						local rep
+						rep, err = read_bits(7) if not rep then return nil, err end
+						for _ = 1, rep + 11 do
+							all_lens[idx] = 0
+							idx = idx + 1
+						end
+					else
+						return nil, "Invalid code-length symbol in DEFLATE stream"
+					end
+				end
+
+				local lit_lens = {}
+				for i = 1, hlit do lit_lens[i] = all_lens[i] or 0 end
+				local dist_lens = {}
+				for i = 1, hdist do dist_lens[i] = all_lens[hlit + i] or 0 end
+				lit_tbl, err = build_huffman_table(lit_lens, hlit)
+				if not lit_tbl then return nil, err end
+				dist_tbl, err = build_huffman_table(dist_lens, hdist)
+				if not dist_tbl then return nil, err end
+			end
+
+			while true do
+				local sym
+				sym, err = decode_sym(lit_tbl)
+				if not sym then return nil, err end
+				if sym < 256 then
+					win_len = win_len + 1
+					win[win_len] = sym
+					if win_len >= 65536 then
+						maybe_flush_window()
+					end
+				elseif sym == 256 then
+					break
+				elseif sym <= 285 then
+					local li = sym - 256
+					local extra_bits = INFLATE_LEN_EXTRA[li]
+					local length = INFLATE_LEN_BASE[li]
+					if extra_bits > 0 then
+						local ex
+						ex, err = read_bits(extra_bits)
+						if not ex then return nil, err end
+						length = length + ex
+					end
+					local dsym
+					dsym, err = decode_sym(dist_tbl)
+					if not dsym or dsym >= 30 then
+						return nil, err or "Invalid distance symbol in DEFLATE stream"
+					end
+					local di = dsym + 1
+					local dist_extra = INFLATE_DIST_EXTRA[di]
+					local dist = INFLATE_DIST_BASE[di]
+					if dist_extra > 0 then
+						local ex
+						ex, err = read_bits(dist_extra)
+						if not ex then return nil, err end
+						dist = dist + ex
+					end
+					if dist > win_len then
+						return nil, "Distance exceeds output window in DEFLATE stream"
+					end
+					for _ = 1, length do
+						win_len = win_len + 1
+						win[win_len] = win[win_len - dist]
+					end
+					if win_len >= 65536 then
+						maybe_flush_window()
+					end
+				else
+					return nil, "Invalid literal/length symbol in DEFLATE stream"
+				end
+			end
+		else
+			return nil, "Invalid DEFLATE block type"
+		end
+
+		if bfinal == 1 then
+			break
+		end
+	end
+
+	if win_len > 0 then
+		flush_range(1, win_len)
+	end
+	return table.concat(out_chunks), nil
+end
+
+local function normalize_zip_rel_path(rel_raw)
+	local parts = {}
+	for seg in (rel_raw .. "/"):gmatch("(.-)/") do
+		if seg == ".." then
+			return nil
+		elseif seg ~= "" and seg ~= "." then
+			parts[#parts + 1] = seg
+		end
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return table.concat(parts, "/")
 end
 
 local function extract_anr_zip(zip_path, staging_dir, existing_dir)
-	local py_script = table.concat({
-		"import os, posixpath, stat, sys, zipfile",
-		"zip_path, dest, existing_dir, root_prefix = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]",
-		"keep_rel = 'dlssg/nr_fg.ini'",
-		"keep_src = os.path.join(existing_dir, keep_rel) if existing_dir else ''",
-		"keep_bytes = open(keep_src, 'rb').read() if keep_src and os.path.isfile(keep_src) else None",
-		"keep_path = os.path.join(dest, keep_rel)",
-		"with zipfile.ZipFile(zip_path, 'r') as zf:",
-		"    members = []",
-		"    for info in zf.infolist():",
-		"        name = info.filename.replace('\\\\', '/')",
-		"        if info.is_dir():",
-		"            continue",
-		"        if name.startswith('/') or '..' in name.split('/') or ':' in name:",
-		"            raise ValueError('Unsafe archive path: ' + name)",
-		"        mode = (info.external_attr >> 16)",
-		"        if stat.S_ISLNK(mode):",
-		"            raise ValueError('Symlinks are not allowed in ANR archive: ' + name)",
-		"        if not name.startswith(root_prefix):",
-		"            continue",
-		"        rel = posixpath.normpath(name[len(root_prefix):])",
-		"        if rel in ('', '.') or rel.startswith('/') or rel.startswith('..'):",
-		"            raise ValueError('Unsafe relative path: ' + rel)",
-		"        members.append((info, rel))",
-		"    if not members:",
-		"        raise ValueError('ANR archive did not contain ' + root_prefix)",
-		"    os.makedirs(dest, exist_ok=True)",
-		"    for info, rel in members:",
-		"        target = os.path.join(dest, rel)",
-		"        if rel.lower() == keep_rel and keep_bytes is not None:",
-		"            continue",
-		"        os.makedirs(os.path.dirname(target), exist_ok=True)",
-		"        with zf.open(info, 'r') as src, open(target, 'wb') as dst:",
-		"            while True:",
-		"                chunk = src.read(65536)",
-		"                if not chunk:",
-		"                    break",
-		"                dst.write(chunk)",
-		"    if keep_bytes is not None:",
-		"        os.makedirs(os.path.dirname(keep_path), exist_ok=True)",
-		"        with open(keep_path, 'wb') as f:",
-		"            f.write(keep_bytes)",
-	}, "\n")
-
-	local cmd = "python3 -c "
-		.. shell_quote(py_script)
-		.. " "
-		.. shell_quote(zip_path)
-		.. " "
-		.. shell_quote(staging_dir)
-		.. " "
-		.. shell_quote(existing_dir or "")
-		.. " "
-		.. shell_quote(ANR_FOLDER_NAME .. "/")
-		.. " 2>&1"
-
-	local out, code = utils.exec(cmd)
-	if code ~= 0 then
-		return false, "Failed to extract ANR archive: " .. tostring(out or "exit code " .. tostring(code))
+	local keep_rel = "dlssg/nr_fg.ini"
+	local keep_bytes = nil
+	if existing_dir and existing_dir ~= "" then
+		local keep_src = existing_dir .. "/" .. keep_rel
+		if fs.is_file(keep_src) then
+			keep_bytes = read_file_bytes(keep_src)
+		end
 	end
+
+	local data, read_err = read_file_bytes(zip_path)
+	if not data then
+		return false, "Failed to read ANR archive: " .. tostring(read_err)
+	end
+	local data_len = #data
+	if data_len < 22 then
+		return false, "Failed to extract ANR archive: archive too small"
+	end
+
+	local search_start = math.max(1, data_len - 65557 + 1)
+	local eocd_pos = nil
+	for i = data_len - 21, search_start, -1 do
+		if data:sub(i, i + 3) == "PK\x05\x06" then
+			local comment_len = read_u16_le(data, i + 20)
+			if comment_len and i + 22 + comment_len - 1 == data_len then
+				eocd_pos = i
+				break
+			end
+		end
+	end
+	if not eocd_pos then
+		return false, "Failed to extract ANR archive: end-of-central-directory record not found"
+	end
+
+	local disk_no = read_u16_le(data, eocd_pos + 4)
+	local cd_disk = read_u16_le(data, eocd_pos + 6)
+	local cd_entries = read_u16_le(data, eocd_pos + 10)
+	local cd_size = read_u32_le(data, eocd_pos + 12)
+	local cd_offset = read_u32_le(data, eocd_pos + 16)
+	if disk_no ~= 0 or cd_disk ~= 0 or cd_entries == 0xffff or cd_size == 0xffffffff or cd_offset == 0xffffffff then
+		return false, "Failed to extract ANR archive: ZIP64 or multi-disk archives are not supported"
+	end
+
+	local root_prefix = ANR_FOLDER_NAME .. "/"
+	local members = {}
+	local cd_pos = cd_offset + 1
+	local cd_end = cd_offset + cd_size
+	for _ = 1, cd_entries do
+		if cd_pos + 45 > data_len or cd_pos > cd_end then
+			return false, "Failed to extract ANR archive: truncated central directory"
+		end
+		if data:sub(cd_pos, cd_pos + 3) ~= "PK\x01\x02" then
+			return false, "Failed to extract ANR archive: invalid central directory signature"
+		end
+		local method = read_u16_le(data, cd_pos + 10)
+		local crc = read_u32_le(data, cd_pos + 16)
+		local comp_size = read_u32_le(data, cd_pos + 20)
+		local uncomp_size = read_u32_le(data, cd_pos + 24)
+		local name_len = read_u16_le(data, cd_pos + 28)
+		local extra_len = read_u16_le(data, cd_pos + 30)
+		local comment_len = read_u16_le(data, cd_pos + 32)
+		local ext_attr = read_u32_le(data, cd_pos + 38)
+		local lfh_offset = read_u32_le(data, cd_pos + 42)
+		local name_start = cd_pos + 46
+		local name_end = name_start + name_len - 1
+		if name_end > data_len then
+			return false, "Failed to extract ANR archive: truncated entry name"
+		end
+		local raw_name = data:sub(name_start, name_end)
+		cd_pos = name_end + 1 + extra_len + comment_len
+
+		local norm_name = raw_name:gsub("\\", "/")
+		if norm_name:sub(-1) ~= "/" then
+			if norm_name:sub(1, 1) == "/" or norm_name:find(":", 1, true) or norm_name:find("%z") then
+				return false, "Failed to extract ANR archive: unsafe archive path: " .. norm_name
+			end
+			for seg in (norm_name .. "/"):gmatch("(.-)/") do
+				if seg == ".." then
+					return false, "Failed to extract ANR archive: unsafe archive path: " .. norm_name
+				end
+			end
+			local unix_type = bit.band(bit.rshift(ext_attr, 16), 0xf000)
+			if unix_type == 0xa000 then
+				return false, "Failed to extract ANR archive: symlinks are not allowed in ANR archive: " .. norm_name
+			end
+
+			if norm_name:sub(1, #root_prefix) == root_prefix then
+				local rel = normalize_zip_rel_path(norm_name:sub(#root_prefix + 1))
+				if not rel then
+					return false, "Failed to extract ANR archive: unsafe relative path: " .. norm_name
+				end
+				members[#members + 1] = {
+					rel = rel,
+					method = method,
+					crc = crc,
+					comp_size = comp_size,
+					uncomp_size = uncomp_size,
+					lfh_offset = lfh_offset,
+				}
+			end
+		end
+	end
+
+	if #members == 0 then
+		return false, "Failed to extract ANR archive: did not contain " .. root_prefix
+	end
+
+	if not fs.exists(staging_dir) then
+		local created, create_err = fs.create_directories(staging_dir)
+		if (not created and create_err) or not fs.exists(staging_dir) then
+			return false, "Failed to create staging directory: " .. tostring(create_err)
+		end
+	end
+
+	for _, entry in ipairs(members) do
+		if not (entry.rel:lower() == keep_rel and keep_bytes ~= nil) then
+			local lfh_pos = entry.lfh_offset + 1
+			if lfh_pos + 29 > data_len or data:sub(lfh_pos, lfh_pos + 3) ~= "PK\x03\x04" then
+				return false, "Failed to extract ANR archive: invalid local file header for " .. entry.rel
+			end
+			local lfh_name_len = read_u16_le(data, lfh_pos + 26)
+			local lfh_extra_len = read_u16_le(data, lfh_pos + 28)
+			local payload_start = lfh_pos + 30 + lfh_name_len + lfh_extra_len
+			local payload_end = payload_start + entry.comp_size - 1
+			if payload_end > data_len then
+				return false, "Failed to extract ANR archive: truncated payload for " .. entry.rel
+			end
+			local comp_data = entry.comp_size == 0 and "" or data:sub(payload_start, payload_end)
+			local plain, dec_err
+			if entry.method == 0 then
+				plain = comp_data
+			elseif entry.method == 8 then
+				plain, dec_err = inflate_raw(comp_data)
+				if not plain then
+					return false, "Failed to extract ANR archive: " .. tostring(dec_err) .. " (" .. entry.rel .. ")"
+				end
+			else
+				return false, "Failed to extract ANR archive: unsupported compression method " .. tostring(entry.method) .. " (" .. entry.rel .. ")"
+			end
+			if #plain ~= entry.uncomp_size then
+				return false, "Failed to extract ANR archive: size mismatch for " .. entry.rel
+			end
+			if crc32_bytes(plain) ~= entry.crc then
+				return false, "Failed to extract ANR archive: CRC-32 mismatch for " .. entry.rel
+			end
+
+			local target = staging_dir .. "/" .. entry.rel
+			local parent = target:match("^(.*)/[^/]+$")
+			if parent and parent ~= "" and not fs.exists(parent) then
+				local created, create_err = fs.create_directories(parent)
+				if (not created and create_err) or not fs.exists(parent) then
+					return false, "Failed to create directory for " .. entry.rel .. ": " .. tostring(create_err)
+				end
+			end
+			local f, open_err = io.open(target, "wb")
+			if not f then
+				return false, "Failed to write extracted file " .. entry.rel .. ": " .. tostring(open_err)
+			end
+			local wrote, write_err = f:write(plain)
+			local closed, close_err = f:close()
+			if not wrote or not closed then
+				return false, "Failed to finalize extracted file " .. entry.rel .. ": " .. tostring(write_err or close_err)
+			end
+		end
+	end
+
+	if keep_bytes ~= nil then
+		local keep_path = staging_dir .. "/" .. keep_rel
+		local parent = keep_path:match("^(.*)/[^/]+$")
+		if parent and parent ~= "" and not fs.exists(parent) then
+			local created, create_err = fs.create_directories(parent)
+			if (not created and create_err) or not fs.exists(parent) then
+				return false, "Failed to create directory for " .. keep_rel .. ": " .. tostring(create_err)
+			end
+		end
+		local f, open_err = io.open(keep_path, "wb")
+		if not f then
+			return false, "Failed to preserve " .. keep_rel .. ": " .. tostring(open_err)
+		end
+		local wrote, write_err = f:write(keep_bytes)
+		local closed, close_err = f:close()
+		if not wrote or not closed then
+			return false, "Failed to finalize preserved " .. keep_rel .. ": " .. tostring(write_err or close_err)
+		end
+	end
+
 	return true, nil
 end
 
@@ -1210,6 +1896,301 @@ function get_faugus_game(payload_json)
 	}
 end
 
+local JSON_NULL = {}
+local JSON_ARRAY_MT = { __is_json_array = true }
+local JSON_OBJECT_MT = { __is_json_object = true }
+local JSON_NUMBER_MT = { __is_json_number = true }
+
+local function utf8_from_codepoint(cp)
+	local band = bit.band
+	local rshift = bit.rshift
+	if cp <= 0x7f then
+		return string.char(cp)
+	elseif cp <= 0x7ff then
+		return string.char(0xc0 + rshift(cp, 6), 0x80 + band(cp, 0x3f))
+	elseif cp <= 0xffff then
+		return string.char(0xe0 + rshift(cp, 12), 0x80 + band(rshift(cp, 6), 0x3f), 0x80 + band(cp, 0x3f))
+	else
+		return string.char(
+			0xf0 + rshift(cp, 18),
+			0x80 + band(rshift(cp, 12), 0x3f),
+			0x80 + band(rshift(cp, 6), 0x3f),
+			0x80 + band(cp, 0x3f)
+		)
+	end
+end
+
+local function parse_json_preserve(str)
+	if type(str) ~= "string" then
+		return nil, "JSON input must be a string"
+	end
+	local pos = 1
+	local len = #str
+	if str:sub(1, 3) == "\xef\xbb\xbf" then
+		pos = 4
+	end
+
+	local function skip_ws()
+		local _, e = str:find("^[ \t\r\n]+", pos)
+		if e then
+			pos = e + 1
+		end
+	end
+
+	local parse_value
+
+	local function parse_string()
+		pos = pos + 1
+		local parts = {}
+		while pos <= len do
+			local ch = str:sub(pos, pos)
+			if ch == '"' then
+				pos = pos + 1
+				return table.concat(parts), nil
+			elseif ch == "\\" then
+				pos = pos + 1
+				if pos > len then
+					return nil, "Unterminated escape sequence"
+				end
+				local esc = str:sub(pos, pos)
+				pos = pos + 1
+				if esc == '"' or esc == "\\" or esc == "/" then
+					parts[#parts + 1] = esc
+				elseif esc == "b" then
+					parts[#parts + 1] = "\b"
+				elseif esc == "f" then
+					parts[#parts + 1] = "\f"
+				elseif esc == "n" then
+					parts[#parts + 1] = "\n"
+				elseif esc == "r" then
+					parts[#parts + 1] = "\r"
+				elseif esc == "t" then
+					parts[#parts + 1] = "\t"
+				elseif esc == "u" then
+					local hex = str:sub(pos, pos + 3)
+					if not hex:match("^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then
+						return nil, "Invalid \\u escape sequence"
+					end
+					pos = pos + 4
+					local cp = tonumber(hex, 16)
+					if cp >= 0xd800 and cp <= 0xdbff and str:sub(pos, pos + 1) == "\\u" then
+						local hex2 = str:sub(pos + 2, pos + 5)
+						if hex2:match("^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then
+							local cp2 = tonumber(hex2, 16)
+							if cp2 >= 0xdc00 and cp2 <= 0xdfff then
+								pos = pos + 6
+								cp = 0x10000 + (cp - 0xd800) * 0x400 + (cp2 - 0xdc00)
+							end
+						end
+					end
+					parts[#parts + 1] = utf8_from_codepoint(cp)
+				else
+					return nil, "Invalid escape character: \\" .. esc
+				end
+			else
+				local nxt = str:find('["\\]', pos)
+				if not nxt then
+					return nil, "Unterminated JSON string"
+				end
+				parts[#parts + 1] = str:sub(pos, nxt - 1)
+				pos = nxt
+			end
+		end
+		return nil, "Unterminated JSON string"
+	end
+
+	local function parse_number()
+		local s, e = str:find("^-?0", pos)
+		if not s then
+			s, e = str:find("^-?[1-9][0-9]*", pos)
+		end
+		if not s then
+			return nil, "Invalid JSON number at position " .. tostring(pos)
+		end
+		local num_end = e
+		local fs, fe = str:find("^%.[0-9]+", num_end + 1)
+		if fs then
+			num_end = fe
+		end
+		local es, ee = str:find("^[eE][+-]?[0-9]+", num_end + 1)
+		if es then
+			num_end = ee
+		end
+		local raw = str:sub(pos, num_end)
+		pos = num_end + 1
+		return setmetatable({ _raw = raw }, JSON_NUMBER_MT), nil
+	end
+
+	local function parse_array()
+		pos = pos + 1
+		local arr = setmetatable({}, JSON_ARRAY_MT)
+		skip_ws()
+		if pos <= len and str:sub(pos, pos) == "]" then
+			pos = pos + 1
+			return arr, nil
+		end
+		while pos <= len do
+			local val, err = parse_value()
+			if err then return nil, err end
+			arr[#arr + 1] = val
+			skip_ws()
+			local ch = str:sub(pos, pos)
+			if ch == "]" then
+				pos = pos + 1
+				return arr, nil
+			elseif ch == "," then
+				pos = pos + 1
+				skip_ws()
+			else
+				return nil, "Expected ',' or ']' in JSON array at position " .. tostring(pos)
+			end
+		end
+		return nil, "Unterminated JSON array"
+	end
+
+	local function parse_object()
+		pos = pos + 1
+		local obj = setmetatable({ _keys = {}, _map = {} }, JSON_OBJECT_MT)
+		skip_ws()
+		if pos <= len and str:sub(pos, pos) == "}" then
+			pos = pos + 1
+			return obj, nil
+		end
+		while pos <= len do
+			if str:sub(pos, pos) ~= '"' then
+				return nil, "Expected object key string at position " .. tostring(pos)
+			end
+			local key, kerr = parse_string()
+			if kerr then return nil, kerr end
+			skip_ws()
+			if str:sub(pos, pos) ~= ":" then
+				return nil, "Expected ':' after object key at position " .. tostring(pos)
+			end
+			pos = pos + 1
+			skip_ws()
+			local val, verr = parse_value()
+			if verr then return nil, verr end
+			if obj._map[key] == nil then
+				obj._keys[#obj._keys + 1] = key
+			end
+			obj._map[key] = val
+			skip_ws()
+			local ch = str:sub(pos, pos)
+			if ch == "}" then
+				pos = pos + 1
+				return obj, nil
+			elseif ch == "," then
+				pos = pos + 1
+				skip_ws()
+			else
+				return nil, "Expected ',' or '}' in JSON object at position " .. tostring(pos)
+			end
+		end
+		return nil, "Unterminated JSON object"
+	end
+
+	parse_value = function()
+		skip_ws()
+		if pos > len then
+			return nil, "Unexpected end of JSON input"
+		end
+		local ch = str:sub(pos, pos)
+		if ch == '"' then
+			return parse_string()
+		elseif ch == "{" then
+			return parse_object()
+		elseif ch == "[" then
+			return parse_array()
+		elseif ch == "t" and str:sub(pos, pos + 3) == "true" then
+			pos = pos + 4
+			return true, nil
+		elseif ch == "f" and str:sub(pos, pos + 4) == "false" then
+			pos = pos + 5
+			return false, nil
+		elseif ch == "n" and str:sub(pos, pos + 3) == "null" then
+			pos = pos + 4
+			return JSON_NULL, nil
+		elseif ch == "-" or (ch >= "0" and ch <= "9") then
+			return parse_number()
+		end
+		return nil, "Unexpected token at position " .. tostring(pos)
+	end
+
+	local root, err = parse_value()
+	if err then
+		return nil, err
+	end
+	skip_ws()
+	if pos <= len then
+		return nil, "Trailing data in JSON at position " .. tostring(pos)
+	end
+	return root, nil
+end
+
+local function json_obj_set(obj, key, val)
+	if obj._map[key] == nil then
+		obj._keys[#obj._keys + 1] = key
+	end
+	obj._map[key] = (val == nil) and JSON_NULL or val
+end
+
+local function encode_json_string(s)
+	return '"' .. s:gsub('[\\"%z\1-\31]', function(c)
+		if c == '"' then return '\\"'
+		elseif c == "\\" then return "\\\\"
+		elseif c == "\b" then return "\\b"
+		elseif c == "\f" then return "\\f"
+		elseif c == "\n" then return "\\n"
+		elseif c == "\r" then return "\\r"
+		elseif c == "\t" then return "\\t"
+		end
+		return string.format("\\u%04x", string.byte(c))
+	end) .. '"'
+end
+
+local function encode_json_pretty(val, level)
+	if val == JSON_NULL then
+		return "null"
+	end
+	local t = type(val)
+	if t == "boolean" then
+		return val and "true" or "false"
+	elseif t == "string" then
+		return encode_json_string(val)
+	elseif t == "number" then
+		return tostring(val)
+	elseif t == "table" then
+		local mt = getmetatable(val)
+		if mt == JSON_NUMBER_MT then
+			return val._raw
+		elseif mt == JSON_ARRAY_MT then
+			if #val == 0 then
+				return "[]"
+			end
+			local indent = string.rep("    ", level + 1)
+			local close_indent = string.rep("    ", level)
+			local parts = {}
+			for i = 1, #val do
+				parts[i] = indent .. encode_json_pretty(val[i], level + 1)
+			end
+			return "[\n" .. table.concat(parts, ",\n") .. "\n" .. close_indent .. "]"
+		elseif mt == JSON_OBJECT_MT then
+			if #val._keys == 0 then
+				return "{}"
+			end
+			local indent = string.rep("    ", level + 1)
+			local close_indent = string.rep("    ", level)
+			local parts = {}
+			for i = 1, #val._keys do
+				local k = val._keys[i]
+				parts[i] = indent .. encode_json_string(k) .. ": " .. encode_json_pretty(val._map[k], level + 1)
+			end
+			return "{\n" .. table.concat(parts, ",\n") .. "\n" .. close_indent .. "}"
+		end
+	end
+	return "null"
+end
+
 ---@ffi
 ---@param payload_json string
 ---@return table
@@ -1228,56 +2209,49 @@ function update_faugus_game(payload_json)
 		return { ok = false, error = "Faugus game not found in games.json: " .. game_id }
 	end
 
+	local raw_games, read_err = read_file_bytes(candidate.games_json)
+	if not raw_games then
+		return { ok = false, error = "Failed to read Faugus games.json: " .. tostring(read_err) }
+	end
+
+	local games, parse_err = parse_json_preserve(raw_games)
+	if not games or getmetatable(games) ~= JSON_ARRAY_MT then
+		return { ok = false, error = "Failed to parse Faugus games.json: " .. tostring(parse_err or "root is not a JSON array") }
+	end
+
 	local launch_args = type(req.launchArguments) == "string" and req.launchArguments or ""
 	local game_args = type(req.gameArguments) == "string" and req.gameArguments or ""
-	local clear_toggles = (req.clearFaugusToggles ~= false) and "1" or "0"
+	local clear_toggles = req.clearFaugusToggles ~= false
+	local found = false
 
-	local py_script = table.concat({
-		"import json, os, sys",
-		"path, game_id, launch_args, game_args, clear_toggles = sys.argv[1:6]",
-		"with open(path, 'r', encoding='utf-8') as f:",
-		"    games = json.load(f)",
-		"if not isinstance(games, list):",
-		"    raise ValueError('games.json is not a JSON array')",
-		"found = False",
-		"for item in games:",
-		"    if isinstance(item, dict) and str(item.get('gameid', '')) == game_id:",
-		"        item['launch_arguments'] = launch_args",
-		"        item['game_arguments'] = game_args",
-		"        if clear_toggles == '1':",
-		"            item['gamemode'] = False",
-		"            item['mangohud'] = False",
-		"            item['wayland'] = False",
-		"            item['wow64'] = False",
-		"        found = True",
-		"        break",
-		"if not found:",
-		"    raise LookupError('gameid not found: ' + game_id)",
-		"tmp_path = f'{path}.tmp.{os.getpid()}'",
-		"with open(tmp_path, 'w', encoding='utf-8') as f:",
-		"    json.dump(games, f, indent=4, ensure_ascii=False)",
-		"    f.flush()",
-		"    os.fsync(f.fileno())",
-		"os.replace(tmp_path, path)",
-	}, "\n")
+	for i = 1, #games do
+		local item = games[i]
+		if type(item) == "table" and getmetatable(item) == JSON_OBJECT_MT then
+			local raw_id = item._map["gameid"]
+			local id_str = (getmetatable(raw_id) == JSON_NUMBER_MT) and raw_id._raw or tostring(raw_id ~= JSON_NULL and raw_id or "")
+			if id_str == game_id then
+				json_obj_set(item, "launch_arguments", launch_args)
+				json_obj_set(item, "game_arguments", game_args)
+				if clear_toggles then
+					json_obj_set(item, "gamemode", false)
+					json_obj_set(item, "mangohud", false)
+					json_obj_set(item, "wayland", false)
+					json_obj_set(item, "wow64", false)
+				end
+				found = true
+				break
+			end
+		end
+	end
 
-	local cmd = "python3 -c "
-		.. shell_quote(py_script)
-		.. " "
-		.. shell_quote(candidate.games_json)
-		.. " "
-		.. shell_quote(game_id)
-		.. " "
-		.. shell_quote(launch_args)
-		.. " "
-		.. shell_quote(game_args)
-		.. " "
-		.. shell_quote(clear_toggles)
-		.. " 2>&1"
+	if not found then
+		return { ok = false, error = "Faugus game not found in games.json: " .. game_id }
+	end
 
-	local out, code = utils.exec(cmd)
-	if code ~= 0 then
-		return { ok = false, error = "Failed to update Faugus games.json: " .. tostring(out or ("exit code " .. tostring(code))) }
+	local encoded = encode_json_pretty(games, 0) .. "\n"
+	local wrote, write_err = atomic_write_file(candidate.games_json, encoded)
+	if not wrote then
+		return { ok = false, error = "Failed to update Faugus games.json: " .. tostring(write_err) }
 	end
 
 	local resolved_prefix = resolve_faugus_prefix_and_umu(game, candidate.config_json)

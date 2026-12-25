@@ -55,6 +55,11 @@ test('backend/main.lua expõe funções RPC globais, chama millennium.ready() e 
     false,
     'fs.create_directories retorna boolean e não nil; não checar created == nil',
   );
+  assert.equal(
+    /\bpython3\b/.test(source),
+    false,
+    'backend/main.lua não deve depender de python3 (ausente no ambiente Steam/Millennium)',
+  );
 });
 
 test('backend/main.lua instala, compartilha cache, preserva INI/nr_fg.ini e limpa tudo ao desinstalar via luajit', () => {
@@ -901,6 +906,349 @@ assert(ini_after:find("KeepMe=yes", 1, true), "unrelated key must stay")
       },
       stdio: 'pipe',
     });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua funciona 100% em LuaJIT (-joff) sem python3, sha256sum ou unzip', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-pure-lua-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const cacheRoot = path.join(tmpRoot, 'cache');
+    const configRoot = path.join(tmpRoot, 'config');
+    const dataRoot = path.join(tmpRoot, 'data');
+    const faugusDataDir = path.join(dataRoot, 'faugus-launcher');
+    const faugusCfgDir = path.join(configRoot, 'faugus-launcher');
+    fs.mkdirSync(faugusDataDir, { recursive: true });
+    fs.mkdirSync(faugusCfgDir, { recursive: true });
+
+    const gamesPath = path.join(faugusDataDir, 'games.json');
+    const originalGames = [
+      {
+        gameid: 'death-stranding',
+        title: 'Death Stranding',
+        path: '/games/DS/ds.exe',
+        prefix: path.join(homeDir, 'Faugus/death-stranding'),
+        runner: 'Proton-Wineland Latest',
+        launch_arguments: 'OLD=1',
+        game_arguments: '',
+        gamemode: true,
+        mangohud: true,
+        wayland: true,
+        wow64: true,
+        ratio: 1.5,
+        playtime: 42,
+        nullable: null,
+        emptyObj: {},
+        emptyArr: [],
+        note: 'ação RPG "quoted" \\ slash\nline2',
+      },
+      {
+        gameid: 'other-game',
+        title: 'Other Game',
+        path: '/games/other.exe',
+        prefix: '',
+        runner: 'Proton-Wineland Latest',
+        launch_arguments: 'KEEP=1',
+        game_arguments: '-foo',
+      },
+    ];
+    fs.writeFileSync(gamesPath, JSON.stringify(originalGames, null, 4));
+
+    // Create ~128 KiB binary with repeating/overlapping patterns (dynamic Huffman + LZ77 overlap),
+    // a tiny deflated file (fixed Huffman), a stored file, and nr_fg.ini.
+    const bigDll = Buffer.alloc(131072);
+    for (let i = 0; i < bigDll.length; i++) {
+      if (i < 16384) bigDll[i] = 0x41; // long RLE overlap
+      else if (i < 65536) bigDll[i] = (i % 3) + 0x30; // short repeating dist=3
+      else if (i < 98304) bigDll[i] = (i * 37 + (i >> 3)) & 0xff; // pseudo-random
+      else bigDll[i] = bigDll[i - 32768] ^ ((i & 7) === 0 ? 0xff : 0);
+    }
+    const bigDllPath = path.join(tmpRoot, 'big.dll');
+    fs.writeFileSync(bigDllPath, bigDll);
+
+    const validZip = path.join(tmpRoot, 'anr-fg-V.B20-addon.zip');
+    const traversalZip = path.join(tmpRoot, 'traversal.zip');
+    const symlinkZip = path.join(tmpRoot, 'symlink.zip');
+
+    execFileSync('python3', [
+      '-c',
+      `import sys, zipfile
+big = open(sys.argv[1], 'rb').read()
+with zipfile.ZipFile(sys.argv[2], 'w') as zf:
+    zi_big = zipfile.ZipInfo('Apex Neural Rendering FG/dlssg/nvngx_dlssg.dll')
+    zi_big.compress_type = zipfile.ZIP_DEFLATED
+    zf.writestr(zi_big, big)
+    zi_small = zipfile.ZipInfo('Apex Neural Rendering FG/dlssg/small.txt')
+    zi_small.compress_type = zipfile.ZIP_DEFLATED
+    zf.writestr(zi_small, b'hello deflate')
+    zi_stored = zipfile.ZipInfo('Apex Neural Rendering FG/dlssg/stored.bin')
+    zi_stored.compress_type = zipfile.ZIP_STORED
+    zf.writestr(zi_stored, b'RAW_STORED_BYTES_0123456789')
+    zi_ini = zipfile.ZipInfo('Apex Neural Rendering FG/dlssg/nr_fg.ini')
+    zi_ini.compress_type = zipfile.ZIP_DEFLATED
+    zf.writestr(zi_ini, b'path = auto\\nmax_generated = 5\\n')
+
+with zipfile.ZipFile(sys.argv[3], 'w') as zf:
+    zf.writestr('Apex Neural Rendering FG/../escape.dll', b'BAD')
+
+with zipfile.ZipFile(sys.argv[4], 'w') as zf:
+    zi = zipfile.ZipInfo('Apex Neural Rendering FG/dlssg/evil.dll')
+    zi.create_system = 3
+    zi.external_attr = 0o120777 << 16
+    zf.writestr(zi, b'/etc/passwd')
+`,
+      bigDllPath,
+      validZip,
+      traversalZip,
+      symlinkZip,
+    ]);
+
+    const expectedSha = crypto.createHash('sha256').update(fs.readFileSync(validZip)).digest('hex');
+    const badTraversalSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(traversalZip))
+      .digest('hex');
+    const badSymlinkSha = crypto
+      .createHash('sha256')
+      .update(fs.readFileSync(symlinkZip))
+      .digest('hex');
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local valid_zip = ${JSON.stringify(validZip)}
+local traversal_zip = ${JSON.stringify(traversalZip)}
+local symlink_zip = ${JSON.stringify(symlinkZip)}
+local valid_sha = ${JSON.stringify(expectedSha)}
+local traversal_sha = ${JSON.stringify(badTraversalSha)}
+local symlink_sha = ${JSON.stringify(badSymlinkSha)}
+local games_path = ${JSON.stringify(gamesPath)}
+local home_dir = ${JSON.stringify(homeDir)}
+local big_dll_path = ${JSON.stringify(bigDllPath)}
+
+local active_zip = valid_zip
+local active_sha = valid_sha
+local active_asset = "anr-fg-V.B20-addon.zip"
+local active_tag = "FG-V.B20"
+
+local function sh_q(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+
+local function real_exec(cmd)
+  local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+  local p = io.popen(wrapped, "r")
+  if not p then return nil, 1 end
+  local raw = p:read("*a") or ""
+  p:close()
+  local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+  if not rc then return raw, 1 end
+  return out, tonumber(rc)
+end
+
+-- Block python3, sha256sum, and unzip just like a minimal Steam Flatpak/SLR environment.
+local utils_mod = {
+  exec = function(cmd)
+    if cmd:match("^%s*python3%s") or cmd:find("python3 -c", 1, true) then
+      return "sh: 1: python3: not found", 127
+    end
+    if cmd:match("^%s*sha256sum%s") then
+      return "sh: 1: sha256sum: not found", 127
+    end
+    if cmd:match("^%s*unzip%s") then
+      return "sh: 1: unzip: not found", 127
+    end
+    return real_exec(cmd)
+  end
+}
+
+local fs_mod = {
+  exists = function(p) local _, c = real_exec("test -e " .. sh_q(p)); return c == 0 end,
+  is_directory = function(p) local _, c = real_exec("test -d " .. sh_q(p)); return c == 0 end,
+  is_file = function(p) local _, c = real_exec("test -f " .. sh_q(p)); return c == 0 end,
+  create_directories = function(p) local _, c = real_exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = real_exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = real_exec("rm -rf " .. sh_q(p)); return (c == 0 and 1 or 0), (c ~= 0 and "rm failed" or nil) end,
+  rename = function(a, b, throw_error)
+    local ok, err = os.rename(a, b)
+    if not ok then
+      if throw_error then error(err) end
+      return nil, err
+    end
+    return true
+  end,
+  canonical = function(p)
+    local out, c = real_exec("readlink -f " .. sh_q(p))
+    if c == 0 and out and out ~= "" then return out end
+    return nil, "fail"
+  end,
+  list = function(p)
+    local out, c = real_exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil, "cannot list" end
+    local items = {}
+    for line in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. line
+      local _, fc = real_exec("test -f " .. sh_q(full))
+      table.insert(items, { name = line, path = full, is_file = (fc == 0) })
+    end
+    return items
+  end,
+}
+
+-- Delegate JSON mock only inside test harness for RPC manifest encoding/decoding; backend must not call python3.
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then
+        return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r") .. '"'
+      elseif t == "number" or t == "boolean" then return tostring(v)
+      elseif t == "table" then
+        local is_arr = (#v > 0)
+        if is_arr then
+          local parts = {}
+          for i = 1, #v do table.insert(parts, ser(v[i])) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        else
+          local parts = {}
+          for k, val in pairs(v) do table.insert(parts, ser(tostring(k)) .. ":" .. ser(val)) end
+          return "{" .. table.concat(parts, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb"))
+    f:write(str)
+    f:close()
+    local out, c = real_exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(c == 0, "harness decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+
+local http_mod = {
+  get = function(url)
+    if url:find("releases/latest", 1, true) then
+      return {
+        status = 200,
+        body = json_mod.encode({
+          tag_name = active_tag,
+          assets = {
+            {
+              name = active_asset,
+              browser_download_url = "https://github.com/apex-compute/ANR/releases/download/" .. active_tag .. "/" .. active_asset,
+              digest = "sha256:" .. active_sha,
+            }
+          }
+        })
+      }
+    end
+    return { status = 404, body = "" }
+  end,
+  download = function(_, dest)
+    local _, c = real_exec("cp " .. sh_q(active_zip) .. " " .. sh_q(dest))
+    return { success = (c == 0), status = 200, bytes_written = 123 }
+  end,
+}
+
+package.preload["millennium"] = function() return { version = function() return "3.0" end, ready = function() end } end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return http_mod end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+
+-- 1) update_faugus_game without python3
+local upd = backend.update_faugus_game({
+  gameId = "death-stranding",
+  isFlatpak = false,
+  launchArguments = "PROTON_UPSCALER_UPGRADE=1 PROTON_HUD=3,hide",
+  gameArguments = "-dx12",
+})
+assert(upd.ok == true, "update_faugus_game failed without python3: " .. tostring(upd.error))
+
+-- 2) install_anr (pure Lua SHA-256 + pure Lua ZIP/DEFLATE/CRC-32)
+local inst = backend.install_anr({ appId = 2888641881, faugusGameId = "death-stranding", faugusFlatpak = false })
+assert(inst.ok == true, "install_anr failed without python3/sha256sum: " .. tostring(inst.error))
+
+local expected_big = io.open(big_dll_path, "rb"):read("*a")
+local actual_big = io.open(inst.installedPath .. "/dlssg/nvngx_dlssg.dll", "rb"):read("*a")
+assert(#actual_big == #expected_big and actual_big == expected_big, "deflated big.dll mismatch")
+assert(io.open(inst.installedPath .. "/dlssg/small.txt", "rb"):read("*a") == "hello deflate", "small.txt mismatch")
+assert(io.open(inst.installedPath .. "/dlssg/stored.bin", "rb"):read("*a") == "RAW_STORED_BYTES_0123456789", "stored.bin mismatch")
+
+-- Reinstall must preserve customized nr_fg.ini
+local ini_path = inst.installedPath .. "/dlssg/nr_fg.ini"
+local f = assert(io.open(ini_path, "wb")); f:write("path = dp4a\\n"); f:close()
+local reinst = backend.install_anr({ appId = 2888641881, faugusGameId = "death-stranding", faugusFlatpak = false })
+assert(reinst.ok == true)
+assert(io.open(ini_path, "rb"):read("*a") == "path = dp4a\\n", "nr_fg.ini was overwritten")
+
+-- 3) Reject malicious traversal zip
+active_zip = traversal_zip
+active_sha = traversal_sha
+active_asset = "anr-fg-V.B21-addon.zip"
+active_tag = "FG-V.B21"
+local bad1 = backend.install_anr({ appId = 2888641881, faugusGameId = "death-stranding", faugusFlatpak = false, forceUpdate = true })
+assert(bad1.ok == false, "traversal zip must be rejected")
+
+-- 4) Reject malicious symlink zip
+active_zip = symlink_zip
+active_sha = symlink_sha
+active_asset = "anr-fg-V.B22-addon.zip"
+active_tag = "FG-V.B22"
+local bad2 = backend.install_anr({ appId = 2888641881, faugusGameId = "death-stranding", faugusFlatpak = false, forceUpdate = true })
+assert(bad2.ok == false, "symlink zip must be rejected")
+`;
+
+    execFileSync('luajit', ['-joff', '-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CACHE_HOME: cacheRoot,
+        XDG_CONFIG_HOME: configRoot,
+        XDG_DATA_HOME: dataRoot,
+      },
+      stdio: 'pipe',
+    });
+
+    const updatedRaw = fs.readFileSync(gamesPath, 'utf8');
+    assert.ok(updatedRaw.includes('"emptyObj": {}'), 'emptyObj must stay {}');
+    assert.ok(updatedRaw.includes('"emptyArr": []'), 'emptyArr must stay []');
+    assert.ok(updatedRaw.includes('"nullable": null'), 'nullable must stay null');
+    assert.ok(updatedRaw.includes('"ratio": 1.5'), 'float 1.5 must be preserved');
+    assert.ok(updatedRaw.includes('"playtime": 42'), 'int 42 must be preserved');
+    assert.ok(updatedRaw.includes('ação RPG \\"quoted\\" \\\\ slash\\nline2'), 'Unicode/escapes preserved');
+    const parsedGames = JSON.parse(updatedRaw);
+    assert.equal(Object.keys(parsedGames[0])[0], 'gameid', 'key order must be preserved');
+    assert.equal(parsedGames[0].launch_arguments, 'PROTON_UPSCALER_UPGRADE=1 PROTON_HUD=3,hide');
+    assert.equal(parsedGames[0].game_arguments, '-dx12');
+    assert.equal(parsedGames[0].gamemode, false);
+    assert.equal(parsedGames[0].mangohud, false);
+    assert.equal(parsedGames[0].wayland, false);
+    assert.equal(parsedGames[0].wow64, false);
+    assert.equal(parsedGames[1].launch_arguments, 'KEEP=1');
+    assert.equal(parsedGames[1].game_arguments, '-foo');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
