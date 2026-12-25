@@ -96,6 +96,8 @@ test('normalizeProfilesStore trata apps vazio serializado como array pelo Lua cj
       enableWayland: true,
       protonFsr4Rdna3Upgrade: true,
       protonFsr4Upgrade: true,
+      protonUseAnrFg: true,
+      protonUseOptiscaler: '1',
     },
     apps: [],
   });
@@ -107,6 +109,8 @@ test('normalizeProfilesStore trata apps vazio serializado como array pelo Lua cj
   assert.equal(normalized.global.enableWayland, false);
   assert.equal(normalized.global.protonFsr4Rdna3Upgrade, true);
   assert.equal(normalized.global.protonFsr4Upgrade, false);
+  assert.equal(normalized.global.protonUseAnrFg, true);
+  assert.equal(normalized.global.protonUseOptiscaler, 'nightly');
   assert.equal(normalized.global.wineDllOverrides, '');
   assert.equal(normalized.global.obsVkCapture, false);
   assert.equal(normalized.global.gamescopeSharpness, '');

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -39,10 +42,866 @@ test('backend/main.lua expõe funções RPC globais, chama millennium.ready() e 
   assert.match(source, /function\s+get_storage_path\s*\(/);
   assert.match(source, /function\s+load_profiles\s*\(/);
   assert.match(source, /function\s+save_profiles\s*\(/);
+  assert.match(source, /function\s+get_faugus_game\s*\(/);
+  assert.match(source, /function\s+update_faugus_game\s*\(/);
+  assert.match(source, /function\s+get_anr_status\s*\(/);
+  assert.match(source, /function\s+install_anr\s*\(/);
+  assert.match(source, /function\s+remove_anr\s*\(/);
+  assert.match(source, /function\s+reconcile_anr\s*\(/);
+  assert.match(source, /function\s+clean_anr_cache\s*\(/);
   assert.match(source, /millennium\.ready\s*\(\s*\)/);
   assert.equal(
     /created\s*==\s*nil/.test(source),
     false,
     'fs.create_directories retorna boolean e não nil; não checar created == nil',
   );
+});
+
+test('backend/main.lua instala, compartilha cache, preserva INI/nr_fg.ini e limpa tudo ao desinstalar via luajit', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-anr-test-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const cacheRoot = path.join(tmpRoot, 'cache');
+    const configRoot = path.join(tmpRoot, 'config');
+    const steamLib = path.join(tmpRoot, 'SteamLib');
+    const fakeZip = path.join(tmpRoot, 'anr-fg-V.B20-addon.zip');
+
+    // Create a real zip matching the official anr-fg-*-addon.zip structure.
+    execFileSync('python3', [
+      '-c',
+      `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as zf:
+    zf.writestr('Apex Neural Rendering FG/dlssg/nvngx_dlssg.dll', b'FAKE_DLL_BYTES')
+    zf.writestr('Apex Neural Rendering FG/dlssg/nr_fg.ini', b'path = auto\\nmax_generated = 5\\n')
+`,
+      fakeZip,
+    ]);
+    const zipSha = crypto.createHash('sha256').update(fs.readFileSync(fakeZip)).digest('hex');
+
+    // Pre-create OptiScaler.ini with comments for App 100 (and no INI yet for App 200).
+    const umu100 = path.join(steamLib, 'steamapps/compatdata/100/pfx/drive_c/windows/system32/umu');
+    fs.mkdirSync(umu100, { recursive: true });
+    const ini100 = path.join(umu100, 'OptiScaler.ini');
+    fs.writeFileSync(
+      ini100,
+      '; top comment\n[FrameGen]\n; keep this\nFGInput=auto\nDisableHudless=true\n\n[Upscalers]\nDx12Upscaler=fsr31\n',
+    );
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local fake_zip = ${JSON.stringify(fakeZip)}
+local zip_sha = ${JSON.stringify(zipSha)}
+local steam_lib = ${JSON.stringify(steamLib)}
+local bad_sha_mode = false
+local http_downloads = 0
+
+local function sh_q(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+
+local fs_mod = {
+  exists = function(p)
+    local _, code = utils_mod.exec("test -e " .. sh_q(p))
+    return code == 0
+  end,
+  is_directory = function(p)
+    local _, code = utils_mod.exec("test -d " .. sh_q(p))
+    return code == 0
+  end,
+  is_file = function(p)
+    local _, code = utils_mod.exec("test -f " .. sh_q(p))
+    return code == 0
+  end,
+  create_directories = function(p)
+    local _, code = utils_mod.exec("mkdir -p " .. sh_q(p))
+    return code == 0
+  end,
+  remove = function(p)
+    local _, code = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null")
+    return code == 0
+  end,
+  remove_all = function(p)
+    local _, code = utils_mod.exec("rm -rf " .. sh_q(p))
+    return code == 0
+  end,
+  rename = function(a, b)
+    return os.rename(a, b)
+  end,
+  list = function(p)
+    local out, code = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if code ~= 0 then return nil, "cannot list" end
+    local items = {}
+    for line in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. line
+      local _, fcode = utils_mod.exec("test -f " .. sh_q(full))
+      table.insert(items, { path = full, is_file = (fcode == 0) })
+    end
+    return items
+  end,
+}
+
+-- Delegate JSON encode/decode to python3 so the harness has zero extra Lua dependencies.
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then
+        return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r") .. '"'
+      elseif t == "number" or t == "boolean" then
+        return tostring(v)
+      elseif t == "table" then
+        local is_arr = (#v > 0)
+        if is_arr then
+          local parts = {}
+          for i = 1, #v do table.insert(parts, ser(v[i])) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        else
+          local parts = {}
+          for k, val in pairs(v) do
+            table.insert(parts, ser(tostring(k)) .. ":" .. ser(val))
+          end
+          return "{" .. table.concat(parts, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb"))
+    f:write(str)
+    f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "python json decode failed: " .. tostring(out))
+    local fn = assert(loadstring(out))
+    return fn()
+  end,
+}
+
+local http_mod = {
+  get = function(url)
+    if url:find("releases/latest", 1, true) then
+      local digest = bad_sha_mode and string.rep("0", 64) or zip_sha
+      return {
+        status = 200,
+        body = json_mod.encode({
+          tag_name = "FG-V.B20",
+          assets = {
+            {
+              name = "anr-fg-V.B20-addon.zip",
+              browser_download_url = "https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-addon.zip",
+              digest = "sha256:" .. digest,
+            }
+          }
+        })
+      }
+    end
+    return { status = 404, body = "" }
+  end,
+  download = function(url, dest)
+    http_downloads = http_downloads + 1
+    local _, code = utils_mod.exec("cp " .. sh_q(fake_zip) .. " " .. sh_q(dest))
+    return { success = (code == 0), status = 200, bytes_written = 123 }
+  end,
+}
+
+package.preload["millennium"] = function() return { version = function() return "3.0" end, ready = function() end } end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return http_mod end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+
+-- 1) Reject bad SHA-256 and leave no cache behind
+bad_sha_mode = true
+local bad_res = backend.install_anr({ appId = 100, libraryPath = steam_lib, libraryPaths = { steam_lib } })
+assert(bad_res.ok == false and tostring(bad_res.error):find("SHA%-256"), "expected sha256 error, got: " .. tostring(bad_res.error))
+bad_sha_mode = false
+
+-- 2) Install App 100 (downloads once, edits OptiScaler.ini preserving comments)
+http_downloads = 0
+local res1 = backend.install_anr({ appId = 100, libraryPath = steam_lib, libraryPaths = { steam_lib } })
+assert(res1.ok == true, "install 100 failed: " .. tostring(res1.error))
+assert(res1.installedForApp == true and res1.cachedTag == "FG-V.B20" and res1.installedCount == 1)
+assert(http_downloads == 1, "expected 1 download, got " .. tostring(http_downloads))
+
+local ini_after = io.open(steam_lib .. "/steamapps/compatdata/100/pfx/drive_c/windows/system32/umu/OptiScaler.ini", "rb"):read("*a")
+assert(ini_after:find("; keep this", 1, true), "comment lost")
+assert(ini_after:find("FGInput=nvngxfg", 1, true), "FGInput missing")
+assert(ini_after:find("FGNvngxReplacement=Apex Neural Rendering FG", 1, true), "FGNvngxReplacement missing")
+assert(ini_after:find("DisableHudless=false", 1, true), "DisableHudless missing")
+
+-- Customize nr_fg.ini and reinstall -> must preserve user config
+local cfg_path = res1.installedPath .. "/dlssg/nr_fg.ini"
+local cf = assert(io.open(cfg_path, "wb")); cf:write("path = dp4a\\n"); cf:close()
+local res1b = backend.install_anr({ appId = 100, libraryPath = steam_lib, libraryPaths = { steam_lib } })
+assert(res1b.ok == true)
+assert(io.open(cfg_path, "rb"):read("*a") == "path = dp4a\\n", "nr_fg.ini was overwritten")
+
+-- 3) Install App 200 (must reuse shared cache without downloading again)
+local res2 = backend.install_anr({ appId = 200, libraryPath = steam_lib, libraryPaths = { steam_lib } })
+assert(res2.ok == true and res2.installedCount == 2)
+assert(http_downloads == 1, "expected shared cache reuse (1 download), got " .. tostring(http_downloads))
+
+-- 4) Guard: empty libraryPaths does not prune anything
+local guard = backend.reconcile_anr({ libraryPaths = {}, installedAppIds = {} })
+assert(guard.ok == true and guard.skipped == true and guard.remainingCount == 2)
+
+-- 5) Remove App 100 -> restores OptiScaler.ini (drops newly added FGNvngxReplacement), keeps shared cache
+local rem1 = backend.remove_anr({ appId = 100, libraryPaths = { steam_lib } })
+assert(rem1.ok == true and rem1.prunedCache == false and rem1.installedCount == 1)
+assert(not fs_mod.exists(res1.installedPath), "App 100 ANR folder should be deleted")
+local ini_restored = io.open(steam_lib .. "/steamapps/compatdata/100/pfx/drive_c/windows/system32/umu/OptiScaler.ini", "rb"):read("*a")
+assert(ini_restored:find("FGInput=auto", 1, true), "FGInput not restored")
+assert(ini_restored:find("DisableHudless=true", 1, true), "DisableHudless not restored")
+assert(not ini_restored:find("FGNvngxReplacement=", 1, true), "FGNvngxReplacement should be removed on restore")
+assert(fs_mod.exists(res1.cacheDir), "shared cache must remain while App 200 uses it")
+
+    -- 6) Uninstall App 200 via reconcile_anr -> deletes folder and prunes entire shared cache
+    local rec = backend.reconcile_anr({ libraryPaths = { steam_lib }, installedAppIds = { "100" }, keepCacheIfEmpty = false })
+    assert(rec.ok == true and rec.prunedCache == true and rec.remainingCount == 0)
+    assert(not fs_mod.exists(res2.installedPath), "App 200 ANR folder should be deleted")
+    assert(not fs_mod.exists(res1.cacheDir), "shared cache must be deleted when last game is uninstalled")
+    `;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CACHE_HOME: cacheRoot,
+        XDG_CONFIG_HOME: configRoot,
+      },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua trata remove_all com erro, extração atômica, BOM/INI tardio, forceUpdate offline, atalhos Non-Steam e clean_anr_cache', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-anr-edge-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const cacheRoot = path.join(tmpRoot, 'cache');
+    const configRoot = path.join(tmpRoot, 'config');
+    const steamLib = path.join(tmpRoot, 'SteamLib');
+    const fakeZip = path.join(tmpRoot, 'anr-fg-V.B20-addon.zip');
+    const badZip = path.join(tmpRoot, 'anr-fg-V.B21-addon.zip');
+
+    execFileSync('python3', [
+      '-c',
+      `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as zf:
+    zf.writestr('Apex Neural Rendering FG/dlssg/nvngx_dlssg.dll', b'FAKE_DLL_BYTES')
+    zf.writestr('Apex Neural Rendering FG/dlssg/nr_fg.ini', b'path = auto\\n')
+with zipfile.ZipFile(sys.argv[2], 'w') as zf:
+    zf.writestr('other/file.txt', b'wrong root')
+`,
+      fakeZip,
+      badZip,
+    ]);
+    const zipSha = crypto.createHash('sha256').update(fs.readFileSync(fakeZip)).digest('hex');
+    const badZipSha = crypto.createHash('sha256').update(fs.readFileSync(badZip)).digest('hex');
+
+    const steamappsDir = path.join(steamLib, 'steamapps');
+    fs.mkdirSync(steamappsDir, { recursive: true });
+    fs.writeFileSync(path.join(steamappsDir, 'appmanifest_999.acf'), '"AppState" {}');
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local fake_zip = ${JSON.stringify(fakeZip)}
+local bad_zip = ${JSON.stringify(badZip)}
+local zip_sha = ${JSON.stringify(zipSha)}
+local bad_zip_sha = ${JSON.stringify(badZipSha)}
+local steam_lib = ${JSON.stringify(steamLib)}
+local active_zip = fake_zip
+local active_sha = zip_sha
+local active_tag = "FG-V.B20"
+local active_asset = "anr-fg-V.B20-addon.zip"
+local api_fail = false
+local remove_all_fail = false
+
+local function sh_q(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+
+local fs_mod = {
+  exists = function(p)
+    local _, code = utils_mod.exec("test -e " .. sh_q(p))
+    return code == 0
+  end,
+  is_directory = function(p)
+    local _, code = utils_mod.exec("test -d " .. sh_q(p))
+    return code == 0
+  end,
+  is_file = function(p)
+    local _, code = utils_mod.exec("test -f " .. sh_q(p))
+    return code == 0
+  end,
+  create_directories = function(p)
+    local _, code = utils_mod.exec("mkdir -p " .. sh_q(p))
+    return code == 0
+  end,
+  remove = function(p)
+    local _, code = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null")
+    return code == 0
+  end,
+  remove_all = function(p)
+    if remove_all_fail then
+      return 0, "permission denied"
+    end
+    local _, code = utils_mod.exec("rm -rf " .. sh_q(p))
+    if code ~= 0 then return 0, "rm failed" end
+    return 1
+  end,
+  rename = function(a, b, throw_error)
+    local ok, err = os.rename(a, b)
+    if not ok then
+      if throw_error then error(err) end
+      return nil, err
+    end
+    return true
+  end,
+  canonical = function(p)
+    local out, code = utils_mod.exec("readlink -f " .. sh_q(p))
+    if code == 0 and out and out ~= "" then return out end
+    return nil, "canonical failed"
+  end,
+  list = function(p)
+    local out, code = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if code ~= 0 then return nil, "cannot list" end
+    local items = {}
+    for line in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. line
+      local _, fcode = utils_mod.exec("test -f " .. sh_q(full))
+      table.insert(items, { name = line, path = full, is_file = (fcode == 0) })
+    end
+    return items
+  end,
+}
+
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then
+        return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r") .. '"'
+      elseif t == "number" or t == "boolean" then
+        return tostring(v)
+      elseif t == "table" then
+        local is_arr = (#v > 0)
+        if is_arr then
+          local parts = {}
+          for i = 1, #v do table.insert(parts, ser(v[i])) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        else
+          local parts = {}
+          for k, val in pairs(v) do
+            table.insert(parts, ser(tostring(k)) .. ":" .. ser(val))
+          end
+          return "{" .. table.concat(parts, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb"))
+    f:write(str)
+    f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "python json decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+
+local http_mod = {
+  get = function(url)
+    if api_fail then
+      return nil, "offline"
+    end
+    if url:find("releases/latest", 1, true) then
+      return {
+        status = 200,
+        body = json_mod.encode({
+          tag_name = active_tag,
+          assets = {
+            {
+              name = active_asset,
+              browser_download_url = "https://github.com/apex-compute/ANR/releases/download/" .. active_tag .. "/" .. active_asset,
+              digest = "sha256:" .. active_sha,
+            }
+          }
+        })
+      }
+    end
+    return { status = 404, body = "" }
+  end,
+  download = function(url, dest)
+    local _, code = utils_mod.exec("cp " .. sh_q(active_zip) .. " " .. sh_q(dest))
+    return { success = (code == 0), status = 200, bytes_written = 123 }
+  end,
+}
+
+package.preload["millennium"] = function() return { version = function() return "3.0" end, ready = function() end } end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return http_mod end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+
+-- 1) Failed extraction must NOT leave an unmanaged destDir behind
+active_zip = bad_zip
+active_sha = bad_zip_sha
+active_tag = "FG-V.B21"
+active_asset = "anr-fg-V.B21-addon.zip"
+local fail_ext = backend.install_anr({ appId = 300, libraryPath = steam_lib, libraryPaths = { steam_lib } })
+assert(fail_ext.ok == false, "expected extraction failure")
+local dest_300 = steam_lib .. "/steamapps/compatdata/300/pfx/drive_c/windows/system32/umu/OptiScaler/custom/Apex Neural Rendering FG"
+assert(not fs_mod.exists(dest_300), "failed extraction must not leave orphan destDir")
+
+-- 2) Subsequent valid install must succeed (not blocked as unmanaged)
+active_zip = fake_zip
+active_sha = zip_sha
+active_tag = "FG-V.B20"
+active_asset = "anr-fg-V.B20-addon.zip"
+local ok_300 = backend.install_anr({ appId = 300, libraryPath = steam_lib, libraryPaths = { steam_lib }, forceUpdate = true })
+assert(ok_300.ok == true, "retry install failed: " .. tostring(ok_300.error))
+
+-- 3) forceUpdate=true when API fails must return ok=false (no silent cache reuse)
+api_fail = true
+local upd_fail = backend.install_anr({ appId = 300, libraryPath = steam_lib, libraryPaths = { steam_lib }, forceUpdate = true })
+assert(upd_fail.ok == false, "expected forceUpdate failure when offline")
+api_fail = false
+
+-- 4) fs.remove_all returning (0, "permission denied") must fail remove_anr and keep manifest entry
+remove_all_fail = true
+local rem_fail = backend.remove_anr({ appId = 300, libraryPaths = { steam_lib } })
+assert(rem_fail.ok == false, "expected remove_anr failure when remove_all returns (0, err)")
+local st_after_fail = backend.get_anr_status({ appId = 300 })
+assert(st_after_fail.installedCount == 1, "manifest entry must remain after failed remove")
+remove_all_fail = false
+
+-- 5) Late-created OptiScaler.ini with UTF-8 BOM + ANR values must be cleaned on remove while preserving BOM
+local ini_300 = steam_lib .. "/steamapps/compatdata/300/pfx/drive_c/windows/system32/umu/OptiScaler.ini"
+local bom = "\\xef\\xbb\\xbf"
+local f = assert(io.open(ini_300, "wb"))
+f:write(bom .. "[framegen]\\nFGInput=nvngxfg\\nFGNvngxReplacement=Apex Neural Rendering FG\\nDisableHudless=false\\nOtherKey=1\\n")
+f:close()
+local rem_ok = backend.remove_anr({ appId = 300, libraryPaths = { steam_lib } })
+assert(rem_ok.ok == true and rem_ok.installedCount == 0, "expected remove_anr success")
+local restored_300 = io.open(ini_300, "rb"):read("*a")
+assert(restored_300:sub(1, 3) == bom, "UTF-8 BOM must be preserved on restore")
+assert(not restored_300:find("FGNvngxReplacement=", 1, true), "FGNvngxReplacement should be removed")
+assert(not restored_300:find("FGInput=", 1, true), "FGInput=nvngxfg should be removed")
+assert(not restored_300:find("DisableHudless=", 1, true), "DisableHudless=false should be removed")
+assert(restored_300:find("OtherKey=1", 1, true), "unrelated key must be preserved")
+
+-- 6) Reconcile protects Non-Steam shortcut and guards empty installedAppIds when appmanifest_*.acf exists
+local sc_id = 4263274102
+local sc_ok = backend.install_anr({ appId = sc_id, libraryPath = steam_lib, libraryPaths = { steam_lib } })
+assert(sc_ok.ok == true and sc_ok.installedCount == 1)
+local rec_empty = backend.reconcile_anr({ libraryPaths = { steam_lib }, installedAppIds = {}, keepCacheIfEmpty = false })
+assert(rec_empty.ok == true and rec_empty.skipped == true and rec_empty.remainingCount == 1, "must skip when appmanifest exists and installedAppIds is empty")
+local rec_sc = backend.reconcile_anr({ libraryPaths = { steam_lib }, installedAppIds = { "999" }, keepCacheIfEmpty = false })
+assert(rec_sc.ok == true and rec_sc.remainingCount == 1, "must keep Non-Steam shortcut while destDir exists")
+
+-- 7) clean_anr_cache must clear manifest.tag too
+local cleaned = backend.clean_anr_cache()
+assert(cleaned.ok == true and cleaned.removedZip == true)
+local st_clean = backend.get_anr_status({ appId = sc_id })
+assert(st_clean.hasCache == false and st_clean.cachedTag == "", "clean_anr_cache must clear cachedTag")
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CACHE_HOME: cacheRoot,
+        XDG_CONFIG_HOME: configRoot,
+      },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua integra jogos Faugus (nativo/Flatpak), prefixos compartilhados e limpeza via reconcile_anr', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-faugus-test-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const cacheRoot = path.join(tmpRoot, 'cache');
+    const configRoot = path.join(tmpRoot, 'config');
+    const dataRoot = path.join(tmpRoot, 'data');
+    const steamLib = path.join(tmpRoot, 'SteamLib');
+    const fakeZip = path.join(tmpRoot, 'anr-fg-V.B20-addon.zip');
+
+    execFileSync('python3', [
+      '-c',
+      `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as zf:
+    zf.writestr('Apex Neural Rendering FG/dlssg/nvngx_dlssg.dll', b'FAKE_DLL_BYTES')
+    zf.writestr('Apex Neural Rendering FG/dlssg/nr_fg.ini', b'path = auto\\n')
+`,
+      fakeZip,
+    ]);
+    const zipSha = crypto.createHash('sha256').update(fs.readFileSync(fakeZip)).digest('hex');
+
+    const nativeDir = path.join(dataRoot, 'faugus-launcher');
+    const nativeCfgDir = path.join(configRoot, 'faugus-launcher');
+    const flatpakDir = path.join(homeDir, '.var/app/io.github.Faugus.faugus-launcher/data/faugus-launcher');
+    fs.mkdirSync(nativeDir, { recursive: true });
+    fs.mkdirSync(nativeCfgDir, { recursive: true });
+    fs.mkdirSync(flatpakDir, { recursive: true });
+    fs.mkdirSync(path.join(steamLib, 'steamapps'), { recursive: true });
+
+    const defaultPfxRoot = path.join(homeDir, 'CustomFaugusPfx');
+    fs.writeFileSync(
+      path.join(nativeCfgDir, 'config.json'),
+      JSON.stringify({ 'default-prefix': defaultPfxRoot }, null, 4),
+    );
+    fs.writeFileSync(
+      path.join(nativeDir, 'games.json'),
+      JSON.stringify(
+        [
+          {
+            gameid: 'cyber',
+            title: 'Cyberpunk 2077',
+            path: '/games/Cyberpunk/bin/x64/Cyberpunk2077.exe',
+            prefix: '~/Faugus/cyberpunk',
+            runner: 'Proton-Wineland Latest',
+            launch_arguments: 'OLD=1',
+            game_arguments: '',
+            gamemode: true,
+            mangohud: true,
+            wayland: true,
+            wow64: true,
+            tags: [],
+            note: 'ação RPG',
+          },
+          {
+            gameid: 'native-game',
+            title: 'Native Game',
+            path: '/games/native',
+            prefix: '',
+            runner: 'Linux-Native',
+            launch_arguments: '',
+            game_arguments: '',
+          },
+        ],
+        null,
+        4,
+      ),
+    );
+    fs.writeFileSync(
+      path.join(flatpakDir, 'games.json'),
+      JSON.stringify(
+        [
+          {
+            gameid: 'shared-1',
+            title: 'Shared One',
+            path: '/games/one.exe',
+            prefix: `${defaultPfxRoot}/default`,
+            runner: 'Proton-Wineland Latest',
+            launch_arguments: '',
+            game_arguments: '',
+          },
+          {
+            gameid: 'shared-2',
+            title: 'Shared Two',
+            path: '/games/two.exe',
+            prefix: '',
+            runner: 'Proton-Wineland Latest',
+            launch_arguments: '',
+            game_arguments: '',
+          },
+        ],
+        null,
+        4,
+      ),
+    );
+    // Copy config.json to Flatpak too so empty prefix resolves to defaultPfxRoot/default
+    const flatpakCfgDir = path.join(homeDir, '.var/app/io.github.Faugus.faugus-launcher/config/faugus-launcher');
+    fs.mkdirSync(flatpakCfgDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(flatpakCfgDir, 'config.json'),
+      JSON.stringify({ 'default-prefix': defaultPfxRoot }, null, 4),
+    );
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local fake_zip = ${JSON.stringify(fakeZip)}
+local zip_sha = ${JSON.stringify(zipSha)}
+local steam_lib = ${JSON.stringify(steamLib)}
+local home_dir = ${JSON.stringify(homeDir)}
+local data_root = ${JSON.stringify(dataRoot)}
+local default_pfx_root = ${JSON.stringify(defaultPfxRoot)}
+
+local function sh_q(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+
+local fs_mod = {
+  exists = function(p) local _, c = utils_mod.exec("test -e " .. sh_q(p)); return c == 0 end,
+  is_directory = function(p) local _, c = utils_mod.exec("test -d " .. sh_q(p)); return c == 0 end,
+  is_file = function(p) local _, c = utils_mod.exec("test -f " .. sh_q(p)); return c == 0 end,
+  create_directories = function(p) local _, c = utils_mod.exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = utils_mod.exec("rm -rf " .. sh_q(p)); return (c == 0 and 1 or 0), (c ~= 0 and "rm failed" or nil) end,
+  rename = function(a, b, throw_error)
+    local ok, err = os.rename(a, b)
+    if not ok then
+      if throw_error then error(err) end
+      return nil, err
+    end
+    return true
+  end,
+  canonical = function(p)
+    local out, c = utils_mod.exec("readlink -f " .. sh_q(p))
+    if c == 0 and out and out ~= "" then return out end
+    return nil, "fail"
+  end,
+  list = function(p)
+    local out, c = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil, "cannot list" end
+    local items = {}
+    for line in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. line
+      local _, fc = utils_mod.exec("test -f " .. sh_q(full))
+      table.insert(items, { name = line, path = full, is_file = (fc == 0) })
+    end
+    return items
+  end,
+}
+
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then
+        return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r") .. '"'
+      elseif t == "number" or t == "boolean" then return tostring(v)
+      elseif t == "table" then
+        local is_arr = (#v > 0)
+        if is_arr then
+          local parts = {}
+          for i = 1, #v do table.insert(parts, ser(v[i])) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        else
+          local parts = {}
+          for k, val in pairs(v) do table.insert(parts, ser(tostring(k)) .. ":" .. ser(val)) end
+          return "{" .. table.concat(parts, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb"))
+    f:write(str)
+    f:close()
+    local out, c = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(c == 0, "decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+
+local http_mod = {
+  get = function(url)
+    if url:find("releases/latest", 1, true) then
+      return {
+        status = 200,
+        body = json_mod.encode({
+          tag_name = "FG-V.B20",
+          assets = {
+            {
+              name = "anr-fg-V.B20-addon.zip",
+              browser_download_url = "https://github.com/apex-compute/ANR/releases/download/FG-V.B20/anr-fg-V.B20-addon.zip",
+              digest = "sha256:" .. zip_sha,
+            }
+          }
+        })
+      }
+    end
+    return { status = 404, body = "" }
+  end,
+  download = function(_, dest)
+    local _, c = utils_mod.exec("cp " .. sh_q(fake_zip) .. " " .. sh_q(dest))
+    return { success = (c == 0), status = 200, bytes_written = 123 }
+  end,
+}
+
+package.preload["millennium"] = function() return { version = function() return "3.0" end, ready = function() end } end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return http_mod end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+
+-- 1) Read and update native Faugus game preserving empty arrays and Unicode
+local g = backend.get_faugus_game({ gameId = "cyber", isFlatpak = false })
+assert(g.ok == true and g.found == true and g.game.isFlatpak == false)
+assert(g.game.resolvedPrefix == home_dir .. "/Faugus/cyberpunk", "bad resolvedPrefix: " .. tostring(g.game.resolvedPrefix))
+
+local upd = backend.update_faugus_game({
+  gameId = "cyber",
+  isFlatpak = false,
+  launchArguments = "PROTON_HUD=2 gamemoderun gamescope -W 1920 -H 1080 --",
+  gameArguments = "-dx12 -novid",
+})
+assert(upd.ok == true, "update failed: " .. tostring(upd.error))
+
+local raw_games = io.open(data_root .. "/faugus-launcher/games.json", "rb"):read("*a")
+assert(raw_games:find('"tags": []', 1, true), "empty tags array must stay []")
+assert(raw_games:find("ação RPG", 1, true), "Unicode must be preserved")
+assert(raw_games:find('"gamemode": false', 1, true), "gamemode must be cleared")
+assert(raw_games:find('"mangohud": false', 1, true), "mangohud must be cleared")
+assert(raw_games:find('"wayland": false', 1, true), "wayland must be cleared")
+assert(raw_games:find('"wow64": false', 1, true), "wow64 must be cleared")
+assert(raw_games:find('"game_arguments": "-dx12 -novid"', 1, true), "game_arguments not updated")
+
+-- 2) Install ANR for native Faugus game -> uses drive_c/ directly without creating real pfx/
+local anr_cyber = backend.install_anr({ appId = 3100000001, faugusGameId = "cyber", faugusFlatpak = false })
+assert(anr_cyber.ok == true, "install_anr cyber failed: " .. tostring(anr_cyber.error))
+assert(anr_cyber.installedPath == home_dir .. "/Faugus/cyberpunk/drive_c/windows/system32/umu/OptiScaler/custom/Apex Neural Rendering FG")
+assert(not fs_mod.exists(home_dir .. "/Faugus/cyberpunk/pfx"), "must not create real pfx/ directory")
+
+-- 3) Refuse Linux-Native runner for ANR
+local anr_native = backend.install_anr({ appId = 3100000002, faugusGameId = "native-game", faugusFlatpak = false })
+assert(anr_native.ok == false and tostring(anr_native.error):find("Linux%-Native"), "expected Linux-Native refusal")
+
+-- 4) Shared prefix between 2 Flatpak Faugus games (explicit vs empty prefix -> default-prefix/default)
+local anr_s1 = backend.install_anr({ appId = 3100000011, faugusGameId = "shared-1", faugusFlatpak = true })
+local anr_s2 = backend.install_anr({ appId = 3100000012, faugusGameId = "shared-2", faugusFlatpak = true })
+assert(anr_s1.ok == true and anr_s2.ok == true)
+assert(anr_s1.installedPath == default_pfx_root .. "/default/drive_c/windows/system32/umu/OptiScaler/custom/Apex Neural Rendering FG")
+assert(anr_s2.installedPath == anr_s1.installedPath, "both must resolve to shared default prefix")
+
+-- Create OptiScaler.ini after install with ANR values so reconcile removes them
+local shared_ini = default_pfx_root .. "/default/drive_c/windows/system32/umu/OptiScaler.ini"
+local sf = assert(io.open(shared_ini, "wb"))
+sf:write("[FrameGen]\\nFGInput=nvngxfg\\nFGNvngxReplacement=Apex Neural Rendering FG\\nDisableHudless=false\\nKeepMe=yes\\n")
+sf:close()
+
+-- Remove shared-1 -> shared files MUST remain for shared-2
+local rem_s1 = backend.remove_anr({ appId = 3100000011, faugusGameId = "shared-1", faugusFlatpak = true })
+assert(rem_s1.ok == true)
+assert(fs_mod.is_directory(anr_s2.installedPath), "shared ANR files must remain while shared-2 uses them")
+
+-- Remove cyber from native, delete shared-2 from flatpak games.json, run reconcile_anr
+assert(backend.remove_anr({ appId = 3100000001, faugusGameId = "cyber", faugusFlatpak = false }).ok == true)
+local fp_json_path = home_dir .. "/.var/app/io.github.Faugus.faugus-launcher/data/faugus-launcher/games.json"
+local fpf = assert(io.open(fp_json_path, "wb")); fpf:write("[]"); fpf:close()
+local rec = backend.reconcile_anr({ libraryPaths = { steam_lib }, installedAppIds = {}, keepCacheIfEmpty = false })
+assert(rec.ok == true and rec.remainingCount == 0 and rec.prunedCache == true, "expected full cleanup on reconcile")
+assert(not fs_mod.exists(anr_s2.installedPath), "shared ANR folder must be deleted when last Faugus game removed")
+assert(not fs_mod.exists(anr_s2.cacheDir), "shared ANR cache must be pruned")
+local ini_after = io.open(shared_ini, "rb"):read("*a")
+assert(not ini_after:find("FGNvngxReplacement=", 1, true), "FGNvngxReplacement must be removed")
+assert(ini_after:find("KeepMe=yes", 1, true), "unrelated key must stay")
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CACHE_HOME: cacheRoot,
+        XDG_CONFIG_HOME: configRoot,
+        XDG_DATA_HOME: dataRoot,
+      },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

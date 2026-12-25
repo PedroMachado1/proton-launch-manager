@@ -9,7 +9,8 @@ export function extractAppIdFromPath(path?: string | null): number | null {
 
 export function extractAppIdFromAssetUrl(url?: string | null): number | null {
   if (!url) return null;
-  const match = /(?:\/apps\/|\/app\/|\/assets\/)(\d{2,12})(?=[/_?#]|$)/i.exec(url);
+  const match =
+    /(?:\/apps\/|\/app\/|\/assets\/|\/customimages\/|\/grid\/)(\d{2,12})(?=[/_?#p.]|$)/i.exec(url);
   if (!match?.[1]) return null;
   const parsed = Number(match[1]);
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;

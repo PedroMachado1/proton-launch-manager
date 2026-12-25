@@ -8,14 +8,12 @@ import {
   Spinner,
 } from '@steambrew/client';
 import { useEffect, useState } from 'react';
-import {
-  buildLaunchCommand,
-  countActiveOptionsBySection,
-  sumSectionCounts,
-} from '../domain/commandBuilder';
+import { buildLaunchCommand } from '../domain/commandBuilder';
 import { getUiStrings } from '../domain/i18n';
-import { getGlobalBoundAppIds, normalizeLanguage, resolveEffectiveCommandForApp } from '../domain/profiles';
+import { countActiveDescriptors } from '../domain/optionList';
+import { getGlobalBoundAppIds, normalizeLanguage } from '../domain/profiles';
 import { createDefaultProfilesStore, type ProfilesStore, type UiLanguage } from '../domain/types';
+import { syncGlobalBoundApps } from '../services/globalSync';
 import {
   getCachedStore,
   getCurrentLanguage,
@@ -26,7 +24,6 @@ import {
   setUiLanguage,
   subscribeProfilesStore,
 } from '../services/profileStorage';
-import { setSteamLaunchOptions } from '../services/steamApps';
 import { SIDEBAR_STYLES } from './styles';
 
 export interface PluginSettingsPanelProps {
@@ -60,8 +57,7 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
   }, []);
 
   const strings = getUiStrings(language).settingsPanel;
-  const counts = countActiveOptionsBySection(store.global);
-  const totalGlobalActive = sumSectionCounts(counts);
+  const totalGlobalActive = countActiveDescriptors(store.global, '', '', true);
   const globalApps = getGlobalBoundAppIds(store);
   const customAppsCount = Object.values(store.apps).filter((a) => a.mode === 'custom').length;
   const disabledAppsCount = Object.values(store.apps).filter((a) => a.mode === 'disabled').length;
@@ -79,17 +75,22 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
     setSyncError(false);
     try {
       const latest = await loadProfilesStore(true);
-      const ids = getGlobalBoundAppIds(latest);
-      let okCount = 0;
-      for (const idStr of ids) {
-        const num = Number(idStr);
-        if (!Number.isSafeInteger(num) || num <= 0) continue;
-        await setSteamLaunchOptions(num, resolveEffectiveCommandForApp(latest, idStr));
-        okCount++;
+      const res = await syncGlobalBoundApps(latest);
+      if (res.failedIds.length > 0) {
+        setSyncError(true);
+        setSyncMessage(
+          getUiStrings(language).modal.banners.syncPartialFail(res.appliedCount, res.failedIds),
+        );
+      } else if (res.anrFailedCount > 0) {
+        setSyncError(true);
+        setSyncMessage(
+          `${strings.syncDone(res.appliedCount)} ${getUiStrings(language).modal.anr.syncWarning(res.anrFailedCount)}`,
+        );
+      } else {
+        setSyncMessage(
+          res.total === 0 ? strings.syncNone : strings.syncDone(res.appliedCount),
+        );
       }
-      setSyncMessage(
-        ids.length === 0 ? strings.syncNone : strings.syncDone(okCount),
-      );
     } catch (err) {
       setSyncError(true);
       setSyncMessage(strings.syncError(err instanceof Error ? err.message : String(err)));

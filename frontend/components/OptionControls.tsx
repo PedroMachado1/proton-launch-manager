@@ -136,11 +136,13 @@ function OptionRowShell({
 
 interface OptionToggleRowProps extends BaseOptionRowProps {
   checked: boolean;
+  below?: ReactNode;
   onChange: (checked: boolean) => void;
 }
 
 export function OptionToggleRow({
   checked,
+  below,
   disabled = false,
   onChange,
   ...shellProps
@@ -149,6 +151,7 @@ export function OptionToggleRow({
     <OptionRowShell
       {...shellProps}
       disabled={disabled}
+      below={below}
       control={<Toggle value={checked} disabled={disabled} onChange={onChange} />}
     />
   );

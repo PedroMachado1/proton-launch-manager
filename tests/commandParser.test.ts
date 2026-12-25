@@ -142,3 +142,81 @@ test('aliases do Gamescope e valores inválidos são tratados com preservação 
   assert.equal(parsed.options.gamescopeSharpness, '5');
   assert.equal(parsed.customGamescopeArgs, '--sharpness 25');
 });
+
+test('round-trip e preservação de chaves extras em PROTON_OPTISCALER_CONFIG com ANR FG', () => {
+  const original =
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command% -dx12';
+
+  const parsed = parseLaunchCommand(original);
+  assert.equal(parsed.hasManagedFlags, true);
+  assert.equal(parsed.options.protonUseOptiscaler, 'nightly');
+  assert.equal(parsed.options.protonUseAnrFg, true);
+  assert.equal(parsed.customPrefixArgs, '');
+  assert.equal(parsed.extraArgs, '-dx12');
+
+  assert.equal(
+    buildLaunchCommand(parsed.options, {
+      extraArgs: parsed.extraArgs,
+      customPrefixArgs: parsed.customPrefixArgs,
+    }),
+    original,
+  );
+
+  // Chaves extras em PROTON_OPTISCALER_CONFIG são preservadas
+  const mixed = parseLaunchCommand(
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.DisableHudless=false;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.FGInput=nvngxfg" %command%',
+  );
+  assert.equal(mixed.options.protonUseAnrFg, true);
+  assert.equal(mixed.customPrefixArgs, 'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31"');
+
+  // PROTON_OPTISCALER_CONFIG sem as 3 chaves do ANR fica preservado em customPrefixArgs
+  const unrelated = parseLaunchCommand(
+    'PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31" %command%',
+  );
+  assert.equal(unrelated.options.protonUseAnrFg, false);
+  assert.equal(unrelated.options.protonUseOptiscaler, '1');
+  assert.equal(
+    unrelated.customPrefixArgs,
+    'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31"',
+  );
+});
+
+test('parseProtonHudToken rejeita tokens desconhecidos sem mutar options e parseGamescopeBlock preserva args inválidos', () => {
+  const hudNoLevel = parseLaunchCommand('PROTON_HUD=hide %command%');
+  assert.equal(hudNoLevel.options.protonHudLevel, '');
+  assert.equal(hudNoLevel.options.protonHudHide, false);
+  assert.equal(hudNoLevel.customPrefixArgs, 'PROTON_HUD=hide');
+
+  const hudUnknown = parseLaunchCommand('PROTON_HUD=3,opacity=0.8 %command%');
+  assert.equal(hudUnknown.options.protonHudLevel, '');
+  assert.equal(hudUnknown.customPrefixArgs, 'PROTON_HUD=3,opacity=0.8');
+
+  const gsInvalid = parseLaunchCommand(
+    'gamescope -w 0 -h abc -W 1920 -H 1080 -r bad -- %command%',
+  );
+  assert.equal(gsInvalid.options.gamescopeInternalWidth, '');
+  assert.equal(gsInvalid.options.gamescopeInternalHeight, '');
+  assert.equal(gsInvalid.options.gamescopeOutputWidth, '1920');
+  assert.equal(gsInvalid.options.gamescopeOutputHeight, '1080');
+  assert.equal(gsInvalid.options.gamescopeRefreshRate, '');
+  assert.equal(gsInvalid.customGamescopeArgs, '-w 0 -h abc -r bad');
+
+  const invertedOrder = parseLaunchCommand(
+    'PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" PROTON_USE_OPTISCALER=1 %command%',
+  );
+  assert.equal(invertedOrder.options.protonUseAnrFg, true);
+  assert.equal(invertedOrder.options.protonUseOptiscaler, 'nightly');
+
+  const mergedAnr = parseLaunchCommand(
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+  );
+  assert.equal(
+    buildLaunchCommand(mergedAnr.options, { customPrefixArgs: mergedAnr.customPrefixArgs }),
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+  );
+
+  const escapedExtra = parseLaunchCommand(
+    'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=$foo;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+  );
+  assert.equal(escapedExtra.customPrefixArgs, 'PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=\\$foo"');
+});

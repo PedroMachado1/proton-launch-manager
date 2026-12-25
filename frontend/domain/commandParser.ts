@@ -80,31 +80,73 @@ function parseProtonHudToken(value: string, options: LaunchOptionsConfig): boole
   if (parts.length === 0) return false;
 
   let recognizedLevel: ProtonHudLevel | null = null;
-  let recognizedAny = false;
+  let hide = false;
+  let graphs = false;
 
   for (const part of parts) {
     if (part === '1' || part === '2' || part === '3' || part === '4' || part === '5') {
       recognizedLevel = part;
-      recognizedAny = true;
     } else if (part === 'hide') {
-      options.protonHudHide = true;
-      recognizedAny = true;
+      hide = true;
     } else if (
       part === 'fps.graph' ||
       part === 'latency.queue.graph' ||
       part === 'latency.display.graph'
     ) {
-      options.protonHudGraphs = true;
-      recognizedAny = true;
+      graphs = true;
+    } else {
+      return false;
     }
   }
 
-  if (!recognizedAny || !recognizedLevel) {
+  if (!recognizedLevel) {
     return false;
   }
 
   options.protonHudLevel = recognizedLevel;
+  if (hide) options.protonHudHide = true;
+  if (graphs) options.protonHudGraphs = true;
   return true;
+}
+
+function hasAnrOptiscalerConfig(rawValue: string): { matched: boolean; extras: string[] } {
+  const entries = rawValue
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  let fgInput = '';
+  let fgReplacement = '';
+  let disableHudless = '';
+  const extras: string[] = [];
+
+  for (const entry of entries) {
+    const eqIdx = entry.indexOf('=');
+    if (eqIdx <= 0) {
+      extras.push(entry);
+      continue;
+    }
+    const key = entry.slice(0, eqIdx).trim();
+    const val = entry.slice(eqIdx + 1).trim();
+    const keyLower = key.toLowerCase();
+
+    if (keyLower === 'framegen.fginput') {
+      fgInput = val;
+    } else if (keyLower === 'framegen.fgnvngxreplacement') {
+      fgReplacement = val;
+    } else if (keyLower === 'framegen.disablehudless') {
+      disableHudless = val;
+    } else {
+      extras.push(entry);
+    }
+  }
+
+  const matched =
+    fgInput.toLowerCase() === 'nvngxfg' &&
+    fgReplacement.toLowerCase() === 'apex neural rendering fg' &&
+    disableHudless.toLowerCase() === 'false';
+
+  return { matched, extras };
 }
 
 const VALID_FILTERS = new Set<GamescopeUpscaleFilter>(['linear', 'nearest', 'fsr', 'nis']);
@@ -139,29 +181,47 @@ function parseGamescopeBlock(
       return null;
     };
 
+    const isPositiveInt = (raw: string | null): raw is string =>
+      raw !== null && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw) > 0;
+
     if (flag === '-w' || flag === '--nested-width') {
       const arg = readValue();
-      if (arg !== null && /^\d+$/.test(arg)) options.gamescopeInternalWidth = arg;
-      else customGamescopeTokens.push(tok.raw);
+      if (isPositiveInt(arg)) options.gamescopeInternalWidth = arg;
+      else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '-h' || flag === '--nested-height') {
       const arg = readValue();
-      if (arg !== null && /^\d+$/.test(arg)) options.gamescopeInternalHeight = arg;
-      else customGamescopeTokens.push(tok.raw);
+      if (isPositiveInt(arg)) options.gamescopeInternalHeight = arg;
+      else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '-W' || flag === '--output-width') {
       const arg = readValue();
-      if (arg !== null && /^\d+$/.test(arg)) options.gamescopeOutputWidth = arg;
-      else customGamescopeTokens.push(tok.raw);
+      if (isPositiveInt(arg)) options.gamescopeOutputWidth = arg;
+      else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '-H' || flag === '--output-height') {
       const arg = readValue();
-      if (arg !== null && /^\d+$/.test(arg)) options.gamescopeOutputHeight = arg;
-      else customGamescopeTokens.push(tok.raw);
+      if (isPositiveInt(arg)) options.gamescopeOutputHeight = arg;
+      else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '-r' || flag === '--nested-refresh') {
       const arg = readValue();
-      if (arg !== null && /^\d+$/.test(arg)) options.gamescopeRefreshRate = arg;
-      else customGamescopeTokens.push(tok.raw);
+      if (isPositiveInt(arg)) options.gamescopeRefreshRate = arg;
+      else {
+        customGamescopeTokens.push(tok.raw);
+        if (inlineArg === null && arg !== null) customGamescopeTokens.push(tokens[i].raw);
+      }
     } else if (flag === '-o' || flag === '--nested-unfocused-refresh') {
       const arg = readValue();
-      if (arg !== null && /^\d+$/.test(arg) && Number(arg) > 0) {
+      if (isPositiveInt(arg)) {
         options.gamescopeUnfocusedRefreshRate = arg;
       } else {
         customGamescopeTokens.push(tok.raw);
@@ -326,6 +386,23 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
             customPrefixTokens.push(tok.raw);
           }
           break;
+        case 'PROTON_OPTISCALER_CONFIG': {
+          const parsedAnr = hasAnrOptiscalerConfig(envVal);
+          if (parsedAnr.matched) {
+            options.protonUseAnrFg = true;
+            options.protonUseOptiscaler = 'nightly';
+            hasManagedFlags = true;
+            if (parsedAnr.extras.length > 0) {
+              const escapedExtras = parsedAnr.extras
+                .join(';')
+                .replace(/([\\"`$])/g, '\\$1');
+              customPrefixTokens.push(`PROTON_OPTISCALER_CONFIG="${escapedExtras}"`);
+            }
+          } else {
+            customPrefixTokens.push(tok.raw);
+          }
+          break;
+        }
         case 'PROTON_DXVK_LOWLATENCY':
           if (envVal === '1') {
             options.protonDxvkLowLatency = true;
@@ -584,6 +661,10 @@ export function parseLaunchCommand(rawCommand: string): ParsedLaunchCommand {
 
     customPrefixTokens.push(tok.raw);
     i++;
+  }
+
+  if (options.protonUseAnrFg) {
+    options.protonUseOptiscaler = 'nightly';
   }
 
   if (seenGlShaderCleanup && seenMesaShaderMaxSize) {

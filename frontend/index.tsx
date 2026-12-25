@@ -2,6 +2,7 @@ import { definePlugin } from '@steambrew/client';
 import { LaunchManagerModal } from './components/LaunchManagerModal';
 import { PluginSettingsPanel } from './components/PluginSettingsPanel';
 import { getUiStrings } from './domain/i18n';
+import { startAnrLifecycleWatcher } from './services/anrManager';
 import { getCurrentLanguage, loadProfilesStore } from './services/profileStorage';
 import { startActionBarInjector, type ActionBarInjectorHandle } from './steam/actionBarInjector';
 import { openLaunchModal } from './steam/modalHost';
@@ -53,10 +54,18 @@ export default definePlugin(() => {
     stop: () => {},
   };
 
+  let anrWatcher: { stop: () => void } = { stop: () => {} };
+
   try {
     injector = startActionBarInjector(openForApp);
   } catch (err) {
     console.warn('[ProtonLaunchManager] Failed to start action bar injector:', err);
+  }
+
+  try {
+    anrWatcher = startAnrLifecycleWatcher();
+  } catch (err) {
+    console.warn('[ProtonLaunchManager] Failed to start ANR lifecycle watcher:', err);
   }
 
   loadProfilesStore()
@@ -73,6 +82,7 @@ export default definePlugin(() => {
     content: <PluginSettingsPanel onOpenGlobalEditor={openGlobalEditor} />,
     onDismount() {
       injector.stop();
+      anrWatcher.stop();
     },
   };
 });

@@ -113,7 +113,8 @@ export const OPTION_DESCRIPTORS: readonly OptionDescriptor[] = [
   simpleDesc('protonUpscalerUpgrade', 'salkim', 'PROTON_UPSCALER_UPGRADE=1', (c) => c.options.protonUpscalerUpgrade),
   simpleDesc('protonUpscalerInfo', 'salkim', 'PROTON_UPSCALER_INFO=1', (c) => c.options.protonUpscalerInfo),
   simpleDesc('protonRadv', 'salkim', 'PROTON_RADV=1', (c) => c.options.protonRadv),
-  richDesc('protonUseOptiscaler', 'salkim', (c) => c.options.protonUseOptiscaler !== ''),
+  richDesc('protonUseOptiscaler', 'salkim', (c) => c.options.protonUseOptiscaler !== '' || c.options.protonUseAnrFg),
+  simpleDesc('protonUseAnrFg', 'salkim', 'PROTON_OPTISCALER_CONFIG=... (Apex Neural Rendering FG)', (c) => c.options.protonUseAnrFg),
   richDesc('protonHudLevel', 'salkim', (c) => c.options.protonHudLevel !== ''),
   simpleDesc(
     'protonHudHide',

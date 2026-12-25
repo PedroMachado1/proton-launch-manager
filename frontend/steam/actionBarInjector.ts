@@ -431,7 +431,6 @@ function createLaunchButton(
 export function startActionBarInjector(
   onOpenModal: (appId: number, sourceWindow: Window) => void,
 ): ActionBarInjectorHandle {
-  const attachedDocs = new WeakSet<Document>();
   const docCleanups = new Map<Document, () => void>();
   const globalCleanups: Array<() => void> = [];
   let disposed = false;
@@ -516,15 +515,14 @@ export function startActionBarInjector(
     }
   };
 
-  const attachToWindow = (win: Window) => {
+  const attachToWindow = (win: Window, forceSync = false) => {
     try {
       if (disposed || !isDesktopPopupWindow(win)) return;
       const doc = win.document;
-      if (attachedDocs.has(doc)) {
-        syncWindow(win);
+      if (docCleanups.has(doc)) {
+        if (forceSync) syncWindow(win);
         return;
       }
-      attachedDocs.add(doc);
 
       let scheduled = false;
       const scheduleSync = () => {
@@ -558,27 +556,27 @@ export function startActionBarInjector(
     }
   };
 
-  const handlePopup = (popup: any) => {
+  const handlePopup = (popup: any, forceSync = false) => {
     const win: Window | undefined = popup?.window ?? popup?.m_popup ?? popup?.BrowserWindow;
     if (win) {
-      attachToWindow(win);
+      attachToWindow(win, forceSync);
     }
   };
 
-  const scanAllWindows = () => {
+  const scanAllWindows = (forceSync = false) => {
     try {
       if (disposed) return;
 
       const popupMgr = Reflect.get(globalThis, 'g_PopupManager') as any;
       if (popupMgr) {
         const desktopPopup = popupMgr.GetExistingPopup?.(DESKTOP_POPUP_NAME);
-        if (desktopPopup) handlePopup(desktopPopup);
+        if (desktopPopup) handlePopup(desktopPopup, forceSync);
 
         const popups = popupMgr.GetPopups?.();
         if (popups) {
           for (const popup of Array.from(popups as Iterable<any>)) {
             if (popup?.window?.name?.startsWith('SP Desktop_')) {
-              handlePopup(popup);
+              handlePopup(popup, forceSync);
             }
           }
         }
@@ -587,12 +585,12 @@ export function startActionBarInjector(
       const steamWindows = Router?.WindowStore?.SteamUIWindows ?? [];
       for (const entry of steamWindows) {
         if (entry?.BrowserWindow) {
-          attachToWindow(entry.BrowserWindow);
+          attachToWindow(entry.BrowserWindow, forceSync);
         }
       }
 
       if (isDesktopPopupWindow(window)) {
-        attachToWindow(window);
+        attachToWindow(window, forceSync);
       }
     } catch (err) {
       warnOnce('scanAllWindows', err);
@@ -636,13 +634,13 @@ export function startActionBarInjector(
     scanAllWindows();
   }, 300);
 
-  const pollTimer = setInterval(scanAllWindows, 1500);
+  const pollTimer = setInterval(() => scanAllWindows(false), 1500);
   const unsubStore = subscribeProfilesStore(() => {
-    scanAllWindows();
+    scanAllWindows(true);
   });
 
   return {
-    refreshAll: scanAllWindows,
+    refreshAll: () => scanAllWindows(true),
     stop: () => {
       disposed = true;
       clearTimeout(initialTimer);

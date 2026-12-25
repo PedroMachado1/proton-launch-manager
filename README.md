@@ -40,14 +40,14 @@ The plugin runs a React frontend inside Steam's desktop UI paired with a small L
 1. Injects a **Launch** button into the game details action bar (with a green status dot whenever a global or custom profile is active for that `AppID`).
 2. Reads the game's current Steam Launch Options via `SteamClient.Apps` and reverse-parses them with a shell-aware tokenizer, keeping unknown engine flags (`-dx11`, `-dx12`, `+fps_max 0`) and manual prefixes intact.
 3. Builds the ordered command string deterministically and applies it back to Steam when you save.
-4. Stores profiles atomically in `~/.config/millennium/plugins/launch-manager/profiles.json` through `backend/main.lua` (falling back to `localStorage` if disk writes fail), without making any external network requests.
+4. Stores profiles atomically in `~/.config/millennium/plugins/launch-manager/profiles.json` through `backend/main.lua` (falling back to `localStorage` if disk writes fail). External network requests happen only on demand (GitHub Releases with SHA-256 verification) when you enable or update the optional ANR FG add-on.
 
 ## Installing
 
 Download the release `.zip` archive and extract the `proton-launch-manager` folder into `~/.local/share/millennium/plugins/`:
 
 ```sh
-unzip proton-launch-manager-v1.3.0.zip -d ~/.local/share/millennium/plugins/
+unzip proton-launch-manager-v1.4.0.zip -d ~/.local/share/millennium/plugins/
 ```
 
 Restart Steam completely, open **Millennium -> Plugins**, and enable **Proton & Gamescope Launch Manager**.

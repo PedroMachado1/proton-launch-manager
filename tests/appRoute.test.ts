@@ -31,6 +31,14 @@ test('extractAppIdFromAssetUrl reconhece URLs de assets do Steam desktop com / o
     extractAppIdFromAssetUrl('https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/3321460/library_hero.jpg'),
     3321460,
   );
+  assert.equal(
+    extractAppIdFromAssetUrl('https://steamloopback.host/customimages/4263274102_hero.png'),
+    4263274102,
+  );
+  assert.equal(
+    extractAppIdFromAssetUrl('https://steamloopback.host/grid/4263274102p.png'),
+    4263274102,
+  );
   assert.equal(extractAppIdFromAssetUrl('https://steamloopback.host/images/default.png'), null);
 });
 

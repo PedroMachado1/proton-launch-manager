@@ -32,7 +32,7 @@ export function getAppDisplayName(appId: number): string {
 
 function extractLaunchOptionsFromDetails(details: AppDetails | null | undefined, shortcut: boolean): string {
   if (!details) return '';
-  if (shortcut && typeof details.strShortcutLaunchOptions === 'string' && details.strShortcutLaunchOptions.length > 0) {
+  if (shortcut && typeof details.strShortcutLaunchOptions === 'string') {
     return details.strShortcutLaunchOptions;
   }
   if (typeof details.strLaunchOptions === 'string') {
@@ -44,23 +44,28 @@ function extractLaunchOptionsFromDetails(details: AppDetails | null | undefined,
   return '';
 }
 
-export async function getSteamLaunchOptions(appId: number): Promise<string> {
+export async function getSteamAppDetails(appId: number): Promise<AppDetails | null> {
   const shortcut = isShortcutApp(appId);
   const directDetails = (window as any).appDetailsStore?.GetAppDetails?.(appId) as AppDetails | null | undefined;
-  if (directDetails) {
-    return extractLaunchOptionsFromDetails(directDetails, shortcut);
+  if (
+    directDetails &&
+    (!shortcut ||
+      typeof directDetails.strShortcutExe === 'string' ||
+      typeof directDetails.strShortcutLaunchOptions === 'string')
+  ) {
+    return directDetails;
   }
 
   const registerFn = (window as any).SteamClient?.Apps?.RegisterForAppDetails;
   if (typeof registerFn !== 'function') {
-    return '';
+    return directDetails ?? null;
   }
 
-  return new Promise<string>((resolve) => {
+  return new Promise<AppDetails | null>((resolve) => {
     let settled = false;
     let handle: { unregister?: () => void } | undefined;
 
-    const finish = (value: string) => {
+    const finish = (value: AppDetails | null) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -73,17 +78,45 @@ export async function getSteamLaunchOptions(appId: number): Promise<string> {
     };
 
     const timer = setTimeout(() => {
-      finish('');
+      finish(directDetails ?? null);
     }, 1500);
 
     try {
       handle = registerFn(appId, (details: AppDetails) => {
-        finish(extractLaunchOptionsFromDetails(details, shortcut));
+        finish(details ?? directDetails ?? null);
       });
     } catch {
-      finish('');
+      finish(directDetails ?? null);
     }
   });
+}
+
+export async function getShortcutMetadata(appId: number): Promise<{
+  isShortcut: boolean;
+  exe: string;
+  launchOptions: string;
+  startDir: string;
+}> {
+  const shortcut = isShortcutApp(appId);
+  if (!shortcut) {
+    return { isShortcut: false, exe: '', launchOptions: '', startDir: '' };
+  }
+  const details = await getSteamAppDetails(appId);
+  return {
+    isShortcut: true,
+    exe: typeof details?.strShortcutExe === 'string' ? details.strShortcutExe : '',
+    launchOptions:
+      typeof details?.strShortcutLaunchOptions === 'string'
+        ? details.strShortcutLaunchOptions
+        : '',
+    startDir: typeof details?.strShortcutStartDir === 'string' ? details.strShortcutStartDir : '',
+  };
+}
+
+export async function getSteamLaunchOptions(appId: number): Promise<string> {
+  const shortcut = isShortcutApp(appId);
+  const details = await getSteamAppDetails(appId);
+  return extractLaunchOptionsFromDetails(details, shortcut);
 }
 
 export async function setSteamLaunchOptions(appId: number, command: string): Promise<void> {

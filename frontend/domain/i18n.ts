@@ -3,11 +3,6 @@ import type { UiLanguage } from './types';
 export interface UiStrings {
   help: {
     buttonTitle: string;
-    buttonAriaPrefix: string;
-    dialogAriaPrefix: string;
-    closeAria: string;
-    whatItDoesLabel: string;
-    flagLabel: string;
     whenToUseLabel: string;
     warningLabel: string;
   };
@@ -20,17 +15,14 @@ export interface UiStrings {
     auto: string;
     hzPlaceholder: string;
     sharpnessPlaceholder: string;
-    sharpnessRangeHint: string;
   };
   modal: {
     globalTitle: string;
-    boundGamesCount: (count: number) => string;
     subtitleGlobal: (activeCount: number, boundCount: number) => string;
     subtitleApp: (activeCount: number, modeLabel: string, appId: number) => string;
     subtitleAppDisabled: (appId: number) => string;
     searchPlaceholder: string;
     searchClearAria: string;
-    categoryAria: string;
     allCategories: string;
     activeOnly: string;
     modeDropdownAria: string;
@@ -39,8 +31,6 @@ export interface UiStrings {
       custom: string;
       disabled: string;
     };
-    modeLabel: string;
-    modeGroupAria: string;
     modes: {
       global: string;
       custom: string;
@@ -48,10 +38,11 @@ export interface UiStrings {
     };
     navAria: string;
     extrasTabTitle: string;
-    extrasActiveTitle: string;
     backToGame: string;
     editGlobalProfile: string;
     reimportSteam: string;
+    reimportFaugus: string;
+    faugusBadge: string;
     resetOptions: string;
     languageLabel: string;
     loadingText: string;
@@ -73,14 +64,19 @@ export interface UiStrings {
       hudConflict: string;
       mangoGamescopeConflict: string;
       importedFromSteam: string;
+      importedFromFaugus: string;
       manualArgsPreserved: (args: string) => string;
       initError: (msg: string) => string;
       clonedFromGlobal: string;
       reimportedOk: string;
       reimportEmpty: string;
+      reimportedFaugusOk: string;
+      reimportFaugusEmpty: string;
       manualApplied: string;
       appliedSteamWarn: (gameName: string, warning: string) => string;
       appliedSteamOk: (gameName: string) => string;
+      appliedFaugusWarn: (gameName: string, warning: string) => string;
+      appliedFaugusOk: (gameName: string) => string;
       globalSavedLocal: (warning: string) => string;
       globalSavedOk: string;
       saveFailed: (msg: string) => string;
@@ -97,26 +93,29 @@ export interface UiStrings {
       subtitle: string;
       preservedGamescope: string;
     };
-    groups: {
-      upscalingDrivers: string;
-      hudLatency: string;
-      waylandAudio: string;
-      upscalersGpu: string;
-      waylandHdrSync: string;
-      featuresCompat: string;
-      diagnostics: string;
-      wrappersCapture: string;
-      frameLimiters: string;
-      resolutionDisplay: string;
-      syncHdrCursor: string;
-      gamescopeIntegration: string;
-    };
     gamescopeEmptyHint: string;
+    anr: {
+      statusInstalled: (tag: string) => string;
+      statusCached: (tag: string) => string;
+      statusNotInstalled: string;
+      statusInstalling: string;
+      statusSharedCount: (count: number) => string;
+      checkUpdateBtn: string;
+      removeBtn: string;
+      cleanCacheBtn: string;
+      installFailed: (msg: string) => string;
+      removeFailed: (msg: string) => string;
+      updatedOk: (tag: string) => string;
+      removedOk: string;
+      cacheCleanedOk: string;
+      syncWarning: (count: number) => string;
+    };
     options: {
       protonUpscalerUpgrade: string;
       protonUpscalerInfo: string;
       protonRadv: string;
       protonUseOptiscaler: { title: string; flagHint: string };
+      protonUseAnrFg: string;
       protonHudLevel: { title: string; flagHint: string };
       protonHudHide: string;
       protonHudGraphs: string;
@@ -179,22 +178,12 @@ export interface UiStrings {
       copy: string;
       edit: string;
       manualTitle: string;
-      applyToControls: string;
-      done: string;
       parseManual: string;
       cancelManual: string;
       manualPlaceholder: string;
-      disabledMeta: string;
-      activeOptionsCount: (count: number) => string;
       syncAll: (count: number) => string;
       applying: string;
       discard: string;
-      reimportShort: string;
-      resetShort: string;
-      globalProfileShort: string;
-      backToGameShort: string;
-      apply: string;
-      save: string;
       saveGlobal: string;
       saveSteam: string;
       close: string;
@@ -232,11 +221,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
   en: {
     help: {
       buttonTitle: 'Click to see what this option does and which flag it injects',
-      buttonAriaPrefix: 'Help about',
-      dialogAriaPrefix: 'Help:',
-      closeAria: 'Close help',
-      whatItDoesLabel: 'What it does:',
-      flagLabel: 'Injected variable / flag:',
       whenToUseLabel: 'When to use:',
       warningLabel: 'Warning:',
     },
@@ -249,11 +233,9 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       auto: 'Auto',
       hzPlaceholder: 'Hz',
       sharpnessPlaceholder: '0–20',
-      sharpnessRangeHint: '0 = sharpest · 20 = softest',
     },
     modal: {
       globalTitle: 'Global Profile (Default)',
-      boundGamesCount: (count) => (count === 1 ? '1 linked game' : `${count} linked games`),
       subtitleGlobal: (activeCount, boundCount) =>
         `${activeCount} ${activeCount === 1 ? 'option' : 'options'} active · ${boundCount === 1 ? '1 linked game' : `${boundCount} linked games`}`,
       subtitleApp: (activeCount, modeLabel, appId) =>
@@ -261,7 +243,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       subtitleAppDisabled: (appId) => `Disabled · AppID ${appId}`,
       searchPlaceholder: 'Search options, flags, or variables...',
       searchClearAria: 'Clear search',
-      categoryAria: 'Filter by category',
       allCategories: 'All',
       activeOnly: 'Active only',
       modeDropdownAria: 'Profile mode',
@@ -270,8 +251,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         custom: 'Custom profile',
         disabled: 'Disabled',
       },
-      modeLabel: 'Game mode',
-      modeGroupAria: 'Operation mode',
       modes: {
         global: 'Global',
         custom: 'Custom',
@@ -279,10 +258,11 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       },
       navAria: 'Option categories',
       extrasTabTitle: 'Extra Arguments',
-      extrasActiveTitle: 'Active arguments',
       backToGame: 'Back to Game',
       editGlobalProfile: 'Edit Global Profile',
       reimportSteam: 'Re-import from Steam',
+      reimportFaugus: 'Re-import from Faugus',
+      faugusBadge: 'Faugus',
       resetOptions: 'Reset options',
       languageLabel: 'Language',
       loadingText: 'Loading profiles and current Steam options...',
@@ -305,16 +285,22 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         mangoGamescopeConflict:
           'Both MangoHud wrapper and Gamescope --mangoapp are active — disable the MangoHud wrapper when using --mangoapp.',
         importedFromSteam: 'Existing Steam Launch Options were imported automatically, preserving extra arguments.',
+        importedFromFaugus: 'Existing Faugus launch options were imported automatically.',
         manualArgsPreserved: (args) =>
           `Manual arguments preserved (${args}). Will inherit the Global Profile when saved.`,
         initError: (msg) => `Failed to initialize game data: ${msg}`,
         clonedFromGlobal: 'Global Profile options cloned for per-game customization.',
         reimportedOk: 'Current Steam command re-imported successfully.',
         reimportEmpty: 'No Launch Options configured in Steam for this game.',
+        reimportedFaugusOk: 'Current Faugus configuration re-imported successfully.',
+        reimportFaugusEmpty: 'No launch options configured in Faugus for this game.',
         manualApplied: 'Command parsed and applied to visual controls.',
         appliedSteamWarn: (gameName, warning) =>
           `Applied in Steam for ${gameName}! Disk warning: ${warning}`,
         appliedSteamOk: (gameName) => `Launch Options applied in Steam for ${gameName}.`,
+        appliedFaugusWarn: (gameName, warning) =>
+          `Applied in Faugus Launcher for ${gameName}! Warning: ${warning}`,
+        appliedFaugusOk: (gameName) => `Applied in Faugus Launcher for ${gameName}.`,
         globalSavedLocal: (warning) => `Global Profile updated in local cache (${warning}).`,
         globalSavedOk: 'Global Profile saved successfully.',
         saveFailed: (msg) => `Failed to apply/save: ${msg}`,
@@ -332,22 +318,24 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         subtitle: 'Additional parameters preserved before or after %command% for this game.',
         preservedGamescope: 'Extra Gamescope flags automatically preserved:',
       },
-      groups: {
-        upscalingDrivers: 'Upscaling & Drivers',
-        hudLatency: 'HUD & Latency',
-        waylandAudio: 'Wayland & Audio',
-        upscalersGpu: 'Upscalers & GPU Features',
-        waylandHdrSync: 'Wayland, HDR & Sync',
-        featuresCompat: 'Features & Compatibility',
-        diagnostics: 'Diagnostics & Troubleshooting',
-        wrappersCapture: 'Wrappers, Capture & Cache',
-        frameLimiters: 'Frame Rate Limiters',
-        resolutionDisplay: 'Resolution & Display',
-        syncHdrCursor: 'Sync, HDR & Cursor',
-        gamescopeIntegration: 'Integration & Priority',
-      },
       gamescopeEmptyHint:
         'Enable Gamescope above to configure internal and output resolution, Hz & unfocused FPS limits, VRR/FreeSync, low latency, HDR & Auto-HDR, FSR/NIS filters & sharpness, cursor grab, Wayland socket, and MangoApp.',
+      anr: {
+        statusInstalled: (tag) => `Installed in prefix${tag ? ` (${tag})` : ''}`,
+        statusCached: (tag) => `Cached${tag ? ` (${tag})` : ''} — will install on Apply`,
+        statusNotInstalled: 'Not downloaded yet — downloads on Apply',
+        statusInstalling: 'Installing ANR FG...',
+        statusSharedCount: (count) => (count === 1 ? '1 game' : `${count} games`),
+        checkUpdateBtn: 'Update ANR',
+        removeBtn: 'Remove files',
+        cleanCacheBtn: 'Clean cache',
+        installFailed: (msg) => `ANR FG install warning: ${msg}`,
+        removeFailed: (msg) => `ANR FG remove warning: ${msg}`,
+        updatedOk: (tag) => `ANR FG updated${tag ? ` to ${tag}` : ''}.`,
+        removedOk: 'ANR FG removed from this game prefix.',
+        cacheCleanedOk: 'ANR shared cache removed.',
+        syncWarning: (count) => `ANR FG sync failed for ${count} game(s).`,
+      },
       options: {
         protonUpscalerUpgrade: 'Automatic Upscaler Upgrade (FSR 4 / DLSS / XeSS)',
         protonUpscalerInfo: 'On-Screen Upscaler Diagnostics',
@@ -356,6 +344,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
           title: 'Automatic OptiScaler',
           flagHint: 'PROTON_USE_OPTISCALER=<value>',
         },
+        protonUseAnrFg: 'ANR FG (Apex Neural Rendering Beta)',
         protonHudLevel: {
           title: 'Proton Salkim Native HUD',
           flagHint: 'PROTON_HUD=<value>',
@@ -458,22 +447,12 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         copy: 'Copy',
         edit: 'Edit',
         manualTitle: 'Manual command editing',
-        applyToControls: 'Apply to controls',
-        done: 'Done',
         parseManual: 'Parse',
         cancelManual: 'Cancel',
         manualPlaceholder: 'Enter custom Steam launch options...',
-        disabledMeta: 'Disabled mode',
-        activeOptionsCount: (count) => (count === 1 ? '1 active option' : `${count} active options`),
         syncAll: (count) => `Sync all (${count})`,
         applying: 'Applying...',
         discard: 'Discard',
-        reimportShort: 'Re-import',
-        resetShort: 'Reset',
-        globalProfileShort: 'Global profile',
-        backToGameShort: 'Back to game',
-        apply: 'Apply',
-        save: 'Save',
         saveGlobal: 'Save',
         saveSteam: 'Apply',
         close: 'Close',
@@ -509,11 +488,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
   'pt-BR': {
     help: {
       buttonTitle: 'Clique para ver o que esta opção faz e qual flag injeta',
-      buttonAriaPrefix: 'Ajuda sobre',
-      dialogAriaPrefix: 'Ajuda:',
-      closeAria: 'Fechar ajuda',
-      whatItDoesLabel: 'O que faz:',
-      flagLabel: 'Variável / Flag injetada:',
       whenToUseLabel: 'Quando usar:',
       warningLabel: 'Alerta:',
     },
@@ -526,11 +500,9 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       auto: 'Auto',
       hzPlaceholder: 'Hz',
       sharpnessPlaceholder: '0–20',
-      sharpnessRangeHint: '0 = mais nítido · 20 = mais suave',
     },
     modal: {
       globalTitle: 'Perfil Global (Padrão)',
-      boundGamesCount: (count) => (count === 1 ? '1 jogo vinculado' : `${count} jogos vinculados`),
       subtitleGlobal: (activeCount, boundCount) =>
         `${activeCount} ${activeCount === 1 ? 'opção ativa' : 'opções ativas'} · ${boundCount === 1 ? '1 jogo vinculado' : `${boundCount} jogos vinculados`}`,
       subtitleApp: (activeCount, modeLabel, appId) =>
@@ -538,7 +510,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       subtitleAppDisabled: (appId) => `Desativado · AppID ${appId}`,
       searchPlaceholder: 'Buscar opções, flags ou variáveis...',
       searchClearAria: 'Limpar busca',
-      categoryAria: 'Filtrar por categoria',
       allCategories: 'Todas',
       activeOnly: 'Somente ativas',
       modeDropdownAria: 'Modo do perfil',
@@ -547,8 +518,6 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         custom: 'Personalizado',
         disabled: 'Desativado',
       },
-      modeLabel: 'Modo do jogo',
-      modeGroupAria: 'Modo de operação',
       modes: {
         global: 'Global',
         custom: 'Personalizado',
@@ -556,10 +525,11 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       },
       navAria: 'Categorias de opções',
       extrasTabTitle: 'Argumentos Extras',
-      extrasActiveTitle: 'Argumentos ativos',
       backToGame: 'Voltar para o Jogo',
       editGlobalProfile: 'Editar Perfil Global',
       reimportSteam: 'Reimportar da Steam',
+      reimportFaugus: 'Reimportar do Faugus',
+      faugusBadge: 'Faugus',
       resetOptions: 'Resetar opções',
       languageLabel: 'Idioma',
       loadingText: 'Carregando perfis e opções atuais da Steam...',
@@ -582,16 +552,22 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         mangoGamescopeConflict:
           'MangoHud e Gamescope --mangoapp estão ambos ativos — desative o wrapper MangoHud ao usar --mangoapp.',
         importedFromSteam: 'Opções existentes da Steam importadas automaticamente, preservando argumentos extras.',
+        importedFromFaugus: 'Opções existentes do Faugus importadas automaticamente.',
         manualArgsPreserved: (args) =>
           `Argumentos manuais preservados (${args}). Herdará o Perfil Global ao salvar.`,
         initError: (msg) => `Erro ao inicializar dados do jogo: ${msg}`,
         clonedFromGlobal: 'Opções do Perfil Global clonadas para personalização exclusiva deste jogo.',
         reimportedOk: 'Comando atual da Steam reimportado com sucesso.',
         reimportEmpty: 'Nenhuma Launch Option configurada na Steam para este jogo.',
+        reimportedFaugusOk: 'Configuração atual do Faugus reimportada com sucesso.',
+        reimportFaugusEmpty: 'Nenhuma opção configurada no Faugus para este jogo.',
         manualApplied: 'Comando analisado e sincronizado nos controles visuais.',
         appliedSteamWarn: (gameName, warning) =>
           `Aplicado na Steam para ${gameName}! Aviso de disco: ${warning}`,
         appliedSteamOk: (gameName) => `Launch Options aplicadas na Steam para ${gameName}.`,
+        appliedFaugusWarn: (gameName, warning) =>
+          `Aplicado no Faugus Launcher para ${gameName}! Aviso: ${warning}`,
+        appliedFaugusOk: (gameName) => `Opções aplicadas no Faugus Launcher para ${gameName}.`,
         globalSavedLocal: (warning) => `Perfil Global atualizado em cache local (${warning}).`,
         globalSavedOk: 'Perfil Global salvo com sucesso.',
         saveFailed: (msg) => `Falha ao aplicar/salvar: ${msg}`,
@@ -609,22 +585,24 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         subtitle: 'Parâmetros adicionais preservados antes ou depois de %command% para este jogo.',
         preservedGamescope: 'Flags extras do Gamescope preservadas automaticamente:',
       },
-      groups: {
-        upscalingDrivers: 'Upscaling & Drivers',
-        hudLatency: 'HUD & Latência',
-        waylandAudio: 'Wayland & Áudio',
-        upscalersGpu: 'Upscalers & Recursos de GPU',
-        waylandHdrSync: 'Wayland, HDR & Sincronização',
-        featuresCompat: 'Recursos & Compatibilidade',
-        diagnostics: 'Diagnóstico & Troubleshooting',
-        wrappersCapture: 'Wrappers, Captura & Cache',
-        frameLimiters: 'Limitadores de FPS',
-        resolutionDisplay: 'Resolução & Tela',
-        syncHdrCursor: 'Sync, HDR & Cursor',
-        gamescopeIntegration: 'Integração & Prioridade',
-      },
       gamescopeEmptyHint:
         'Ative o Gamescope acima para configurar resolução interna e de saída, limites de Hz e sem foco, VRR/FreeSync, baixa latência, HDR e Auto-HDR, filtros FSR/NIS e nitidez, captura de cursor, socket Wayland e MangoApp.',
+      anr: {
+        statusInstalled: (tag) => `Instalado no prefixo${tag ? ` (${tag})` : ''}`,
+        statusCached: (tag) => `Em cache${tag ? ` (${tag})` : ''} — instala ao Aplicar`,
+        statusNotInstalled: 'Ainda não baixado — baixa ao Aplicar',
+        statusInstalling: 'Instalando ANR FG...',
+        statusSharedCount: (count) => (count === 1 ? '1 jogo' : `${count} jogos`),
+        checkUpdateBtn: 'Atualizar ANR',
+        removeBtn: 'Remover arquivos',
+        cleanCacheBtn: 'Limpar cache',
+        installFailed: (msg) => `Aviso ao instalar ANR FG: ${msg}`,
+        removeFailed: (msg) => `Aviso ao remover ANR FG: ${msg}`,
+        updatedOk: (tag) => `ANR FG atualizado${tag ? ` para ${tag}` : ''}.`,
+        removedOk: 'ANR FG removido do prefixo deste jogo.',
+        cacheCleanedOk: 'Cache compartilhado do ANR removido.',
+        syncWarning: (count) => `Falha ao sincronizar ANR FG em ${count} jogo(s).`,
+      },
       options: {
         protonUpscalerUpgrade: 'Upgrade Automático de Upscalers (FSR 4 / DLSS / XeSS)',
         protonUpscalerInfo: 'Diagnóstico do Upscaler na Tela',
@@ -633,6 +611,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
           title: 'OptiScaler Automático',
           flagHint: 'PROTON_USE_OPTISCALER=<valor>',
         },
+        protonUseAnrFg: 'ANR FG (Apex Neural Rendering Beta)',
         protonHudLevel: {
           title: 'HUD Nativo do Proton Salkim',
           flagHint: 'PROTON_HUD=<valor>',
@@ -735,22 +714,12 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         copy: 'Copiar',
         edit: 'Editar',
         manualTitle: 'Edição manual do comando',
-        applyToControls: 'Aplicar nos controles',
-        done: 'Concluir',
         parseManual: 'Analisar',
         cancelManual: 'Cancelar',
         manualPlaceholder: 'Digite os parâmetros personalizados da Steam...',
-        disabledMeta: 'Modo desativado',
-        activeOptionsCount: (count) => (count === 1 ? '1 opção ativa' : `${count} opções ativas`),
         syncAll: (count) => `Sincronizar todos (${count})`,
         applying: 'Aplicando...',
         discard: 'Descartar',
-        reimportShort: 'Reimportar',
-        resetShort: 'Resetar',
-        globalProfileShort: 'Perfil global',
-        backToGameShort: 'Voltar ao jogo',
-        apply: 'Aplicar',
-        save: 'Salvar',
         saveGlobal: 'Salvar',
         saveSteam: 'Aplicar',
         close: 'Fechar',

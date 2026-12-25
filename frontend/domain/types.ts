@@ -23,6 +23,7 @@ export interface LaunchOptionsConfig {
   protonHudHide: boolean;
   protonHudGraphs: boolean;
   protonUseOptiscaler: OptiScalerMode;
+  protonUseAnrFg: boolean;
   protonDxvkLowLatency: boolean;
   waylandPrimaryMonitor: string;
   disableWayland: boolean;
@@ -88,6 +89,8 @@ export interface AppProfile {
   extraArgs: string;
   customPrefixArgs?: string;
   customGamescopeArgs?: string;
+  faugusGameId?: string;
+  faugusFlatpak?: boolean;
   updatedAt?: string;
 }
 
@@ -122,6 +125,7 @@ export function createDefaultLaunchOptions(): LaunchOptionsConfig {
     protonHudHide: false,
     protonHudGraphs: false,
     protonUseOptiscaler: '',
+    protonUseAnrFg: false,
     protonDxvkLowLatency: false,
     waylandPrimaryMonitor: '',
     disableWayland: false,

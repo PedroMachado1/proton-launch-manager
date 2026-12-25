@@ -73,6 +73,11 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     ? false
     : asBoolean(obj.protonFsr4Upgrade, defaults.protonFsr4Upgrade);
 
+  const protonUseAnrFg = asBoolean(obj.protonUseAnrFg, defaults.protonUseAnrFg);
+  const protonUseOptiscaler: OptiScalerMode = protonUseAnrFg
+    ? 'nightly'
+    : normalizeOptiscaler(obj.protonUseOptiscaler);
+
   return {
     protonUpscalerUpgrade: asBoolean(obj.protonUpscalerUpgrade, defaults.protonUpscalerUpgrade),
     protonUpscalerInfo: asBoolean(obj.protonUpscalerInfo, defaults.protonUpscalerInfo),
@@ -80,7 +85,8 @@ export function normalizeLaunchOptions(raw: unknown): LaunchOptionsConfig {
     protonHudLevel: normalizeHudLevel(obj.protonHudLevel),
     protonHudHide: asBoolean(obj.protonHudHide, defaults.protonHudHide),
     protonHudGraphs: asBoolean(obj.protonHudGraphs, defaults.protonHudGraphs),
-    protonUseOptiscaler: normalizeOptiscaler(obj.protonUseOptiscaler),
+    protonUseOptiscaler,
+    protonUseAnrFg,
     protonDxvkLowLatency: asBoolean(obj.protonDxvkLowLatency, defaults.protonDxvkLowLatency),
     waylandPrimaryMonitor: asString(obj.waylandPrimaryMonitor, defaults.waylandPrimaryMonitor),
     disableWayland,
@@ -160,6 +166,8 @@ export function normalizeAppProfile(raw: unknown): AppProfile {
     extraArgs: asString(obj.extraArgs, ''),
     customPrefixArgs: asString(obj.customPrefixArgs, '') || undefined,
     customGamescopeArgs: asString(obj.customGamescopeArgs, '') || undefined,
+    faugusGameId: asString(obj.faugusGameId, '') || undefined,
+    faugusFlatpak: typeof obj.faugusFlatpak === 'boolean' ? obj.faugusFlatpak : undefined,
     updatedAt: asString(obj.updatedAt, '') || undefined,
   };
 }

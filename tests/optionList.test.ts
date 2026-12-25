@@ -9,7 +9,7 @@ import {
 } from '../frontend/domain/optionList';
 import { createDefaultLaunchOptions } from '../frontend/domain/types';
 
-test('OPTION_DESCRIPTORS cobre todas as 58 chaves de OPTION_HELP_BY_LANG sem duplicatas ou faltas', () => {
+test('OPTION_DESCRIPTORS cobre todas as 59 chaves de OPTION_HELP_BY_LANG sem duplicatas ou faltas', () => {
   const helpKeys = Object.keys(OPTION_HELP_BY_LANG.en) as HelpKey[];
   const descriptorKeys = OPTION_DESCRIPTORS.map((d) => d.key);
 
@@ -83,8 +83,9 @@ test('filtragem por categoria retorna os subconjuntos exatos esperados', () => {
     }).map((item) => item.descriptor.key);
 
   const salkim = byCategory('salkim');
-  assert.equal(salkim.length, 11);
+  assert.equal(salkim.length, 12);
   assert.ok(salkim.includes('protonUpscalerUpgrade'));
+  assert.ok(salkim.includes('protonUseAnrFg'));
   assert.ok(salkim.includes('protonHudHide'));
   assert.ok(salkim.includes('protonHudGraphs'));
   assert.ok(salkim.includes('disablePipewire'));
@@ -115,7 +116,7 @@ test('filtragem por categoria retorna os subconjuntos exatos esperados', () => {
   assert.deepEqual(extras, ['extraArgs', 'customPrefixArgs']);
 
   const all = byCategory('all');
-  assert.equal(all.length, 58);
+  assert.equal(all.length, 59);
 });
 
 test('busca multi-termo funciona sem diferenciar maiúsculas em título, flag, descrição e seção (en e pt-BR)', () => {

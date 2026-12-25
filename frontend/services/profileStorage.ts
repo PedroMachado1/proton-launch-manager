@@ -80,7 +80,7 @@ let loadedOnce = false;
 
 const listeners = new Set<(store: ProfilesStore) => void>();
 
-function parseRpcPayload<T>(raw: unknown): T | null {
+export function parseRpcPayload<T>(raw: unknown): T | null {
   if (raw == null) return null;
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
@@ -161,8 +161,9 @@ export function subscribeProfilesStore(listener: (store: ProfilesStore) => void)
 export async function setUiLanguage(lang: UiLanguage): Promise<void> {
   const normalizedLang = normalizeLanguage(lang);
   writeStoredLanguage(normalizedLang);
+  const baseStore = loadedOnce ? cachedStore : await loadProfilesStore();
   await saveProfilesStore({
-    ...cachedStore,
+    ...baseStore,
     language: normalizedLang,
   });
 }

@@ -246,6 +246,7 @@ export type HelpKey =
   | 'protonHudHide'
   | 'protonHudGraphs'
   | 'protonUseOptiscaler'
+  | 'protonUseAnrFg'
   | 'protonDxvkLowLatency'
   | 'waylandPrimaryMonitor'
   | 'disableWayland'
@@ -355,6 +356,14 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: 'PROTON_USE_OPTISCALER=1 | nightly',
       whenToUse: 'Use in single-player games that only ship DLSS/XeSS and lack native FSR 3.1/4.',
       warning: 'ANTI-CHEAT WARNING: Do not enable in competitive online games or titles using active Anti-Cheat (EAC, BattlEye, Vanguard, etc.).',
+    },
+    protonUseAnrFg: {
+      title: 'ANR FG Add-on (Apex Neural Rendering Beta)',
+      whatItDoes:
+        'Downloads and caches the ANR FG add-on once (shared across games like Proton-Salkim), installs it into the game prefix under umu/OptiScaler/custom/, forces OptiScaler nightly, and sets PROTON_OPTISCALER_CONFIG. Automatically removed from the prefix and cache when no installed game uses it.',
+      flag: 'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false"',
+      whenToUse: 'Use in single-player games with DLSS Frame Generation when you want Apex Neural Rendering FG through OptiScaler nightly (enable DLSS-FG in-game).',
+      warning: 'BETA & ANTI-CHEAT WARNING: ANR FG is beta (closed-source binary). Do not enable in competitive online games with Anti-Cheat.',
     },
     protonDxvkLowLatency: {
       title: 'DXVK Extended Low Latency',
@@ -788,6 +797,14 @@ export const OPTION_HELP_BY_LANG: Record<UiLanguage, Record<HelpKey, HelpEntry>>
       flag: 'PROTON_USE_OPTISCALER=1 | nightly',
       whenToUse: 'Use em jogos single-player que só oferecem DLSS/XeSS e não possuem FSR 3.1/4 nativo.',
       warning: 'ALERTA DE ANTI-CHEAT: Evite ativar em jogos online competitivos ou com Anti-Cheat ativo (EAC, BattlEye, Vanguard, etc.).',
+    },
+    protonUseAnrFg: {
+      title: 'ANR FG Add-on (Apex Neural Rendering Beta)',
+      whatItDoes:
+        'Baixa e armazena o addon ANR FG uma única vez em cache compartilhado (igual ao Proton-Salkim), instala no prefixo do jogo em umu/OptiScaler/custom/, força OptiScaler nightly e injeta PROTON_OPTISCALER_CONFIG. Removido do prefixo e do cache automaticamente quando nenhum jogo instalado usar mais.',
+      flag: 'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false"',
+      whenToUse: 'Use em jogos single-player com DLSS Frame Generation quando quiser testar o Apex Neural Rendering FG via OptiScaler nightly (ative DLSS-FG no menu do jogo).',
+      warning: 'ALERTA BETA & ANTI-CHEAT: O ANR FG está em beta (binário fechado). Não ative em jogos online competitivos com Anti-Cheat.',
     },
     protonDxvkLowLatency: {
       title: 'Baixa Latência Estendida DXVK',

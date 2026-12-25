@@ -234,3 +234,44 @@ test('gera novas flags do Gamescope incluindo sharpness 0..20, -o, Wayland, Mang
     'gamescope -o 30 --force-windows-fullscreen --hdr-enabled --hdr-itm-enable -F fsr --expose-wayland --mangoapp --rt -- %command%',
   );
 });
+
+test('ANR FG força PROTON_USE_OPTISCALER=nightly e emite PROTON_OPTISCALER_CONFIG correto', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonUseAnrFg = true;
+
+  assert.equal(
+    buildLaunchCommand(opts),
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+  );
+
+  // Mesmo se protonUseOptiscaler estiver como '1', ANR força nightly
+  opts.protonUseOptiscaler = '1';
+  assert.equal(
+    buildLaunchCommand(opts),
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" %command%',
+  );
+
+  const counts = countActiveOptionsBySection(opts);
+  assert.equal(counts.salkim, 2);
+});
+
+test('ANR FG mescla PROTON_OPTISCALER_CONFIG extra sem duplicar variável e escapa $ e crase', () => {
+  const opts = createDefaultLaunchOptions();
+  opts.protonUseAnrFg = true;
+
+  const merged = buildLaunchCommand(opts, {
+    customPrefixArgs:
+      'FOO=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=old"',
+  });
+  assert.equal(
+    merged,
+    'PROTON_USE_OPTISCALER=nightly PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;FrameGen.FGInput=nvngxfg;FrameGen.FGNvngxReplacement=Apex Neural Rendering FG;FrameGen.DisableHudless=false" FOO=1 %command%',
+  );
+
+  opts.protonUseAnrFg = false;
+  opts.waylandPrimaryMonitor = 'DP-$1`id`';
+  assert.equal(
+    buildLaunchCommand(opts),
+    'WAYLANDDRV_PRIMARY_MONITOR="DP-\\$1\\`id\\`" %command%',
+  );
+});

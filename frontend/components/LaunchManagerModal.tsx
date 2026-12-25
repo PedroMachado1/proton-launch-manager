@@ -29,6 +29,11 @@ import {
   sumSectionCounts,
   toggleDllOverridePreset,
 } from '../domain/commandBuilder';
+import {
+  buildFaugusLaunchFields,
+  isFaugusNonProtonRunner,
+  parseFaugusGameToCommand,
+} from '../domain/faugus';
 import { parseLaunchCommand } from '../domain/commandParser';
 import { getUiStrings } from '../domain/i18n';
 import {
@@ -42,7 +47,6 @@ import {
 import {
   getGlobalBoundAppIds,
   normalizeLanguage,
-  resolveEffectiveCommandForApp,
 } from '../domain/profiles';
 import {
   createDefaultLaunchOptions,
@@ -51,6 +55,20 @@ import {
   type ProfilesStore,
   type UiLanguage,
 } from '../domain/types';
+import {
+  cleanAnrCache,
+  getAnrStatus,
+  installAnrForApp,
+  removeAnrForApp,
+  type AnrStatus,
+} from '../services/anrManager';
+import {
+  getFaugusGame,
+  resolveFaugusContextForApp,
+  updateFaugusGame,
+  type ResolvedFaugusContext,
+} from '../services/faugusManager';
+import { syncGlobalBoundApps } from '../services/globalSync';
 import {
   getCachedStore,
   getCurrentLanguage,
@@ -224,6 +242,9 @@ export function LaunchManagerModal({
   const [manualPreviewText, setManualPreviewText] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
   const [banner, setBanner] = useState<StatusBanner | null>(null);
+  const [anrStatus, setAnrStatus] = useState<AnrStatus | null>(null);
+  const [anrBusy, setAnrBusy] = useState<boolean>(false);
+  const [faugusCtx, setFaugusCtx] = useState<ResolvedFaugusContext | null>(null);
 
   const ui = useMemo(() => getUiStrings(language), [language]);
   const m = ui.modal;
@@ -274,10 +295,12 @@ export function LaunchManagerModal({
       let nextCustomPrefixArgs = '';
       let nextCustomGamescopeArgs = '';
 
+      let detectedFaugus: ResolvedFaugusContext | null = null;
+
       if (appId) {
         const key = String(appId);
         const existingApp = loadedStore.apps[key];
-        const steamCurrentCmd = await getSteamLaunchOptions(appId);
+        detectedFaugus = await resolveFaugusContextForApp(appId, existingApp);
         if (cancelled) return;
 
         if (existingApp) {
@@ -286,8 +309,18 @@ export function LaunchManagerModal({
           nextExtraArgs = existingApp.extraArgs;
           nextCustomPrefixArgs = existingApp.customPrefixArgs ?? '';
           nextCustomGamescopeArgs = existingApp.customGamescopeArgs ?? '';
-        } else if (steamCurrentCmd.trim().length > 0) {
-          const parsed = parseLaunchCommand(steamCurrentCmd);
+          if (
+            detectedFaugus &&
+            !existingApp.faugusGameId &&
+            existingApp.extraArgs.trim() === detectedFaugus.cleanSteamLaunchOptions.trim()
+          ) {
+            nextExtraArgs = (detectedFaugus.game.game_arguments ?? '').trim();
+          }
+        } else if (detectedFaugus) {
+          const parsed = parseFaugusGameToCommand(
+            detectedFaugus.game,
+            detectedFaugus.legacySteamPrefix,
+          );
           if (parsed.hasManagedFlags) {
             nextAppMode = 'custom';
             nextAppOptions = parsed.options;
@@ -296,7 +329,7 @@ export function LaunchManagerModal({
             nextCustomGamescopeArgs = parsed.customGamescopeArgs;
             setBanner({
               type: 'info',
-              text: loadStrings.banners.importedFromSteam,
+              text: loadStrings.banners.importedFromFaugus,
             });
           } else {
             nextAppMode = 'global';
@@ -311,9 +344,40 @@ export function LaunchManagerModal({
               });
             }
           }
+        } else {
+          const steamCurrentCmd = await getSteamLaunchOptions(appId);
+          if (cancelled) return;
+
+          if (steamCurrentCmd.trim().length > 0) {
+            const parsed = parseLaunchCommand(steamCurrentCmd);
+            if (parsed.hasManagedFlags) {
+              nextAppMode = 'custom';
+              nextAppOptions = parsed.options;
+              nextExtraArgs = parsed.extraArgs;
+              nextCustomPrefixArgs = parsed.customPrefixArgs;
+              nextCustomGamescopeArgs = parsed.customGamescopeArgs;
+              setBanner({
+                type: 'info',
+                text: loadStrings.banners.importedFromSteam,
+              });
+            } else {
+              nextAppMode = 'global';
+              nextAppOptions = { ...loadedStore.global };
+              nextExtraArgs = parsed.extraArgs;
+              nextCustomPrefixArgs = parsed.customPrefixArgs;
+              nextCustomGamescopeArgs = parsed.customGamescopeArgs;
+              if (parsed.extraArgs) {
+                setBanner({
+                  type: 'info',
+                  text: loadStrings.banners.manualArgsPreserved(parsed.extraArgs),
+                });
+              }
+            }
+          }
         }
       }
 
+      setFaugusCtx(detectedFaugus);
       setStore(loadedStore);
       setLanguage(resolvedLang);
       setDraftGlobal(loadedStore.global);
@@ -331,6 +395,11 @@ export function LaunchManagerModal({
         customGamescopeArgs: nextCustomGamescopeArgs,
       });
       setLoading(false);
+
+      const status = await getAnrStatus(appId);
+      if (!cancelled && status.ok) {
+        setAnrStatus(status);
+      }
     }
 
     hydrate().catch((err) => {
@@ -376,10 +445,36 @@ export function LaunchManagerModal({
     [draftGlobal, appMode, appOptions, extraArgs, customPrefixArgs, customGamescopeArgs],
   );
 
+  const generatedPreview = useMemo(() => {
+    if (isGlobalView) {
+      return buildLaunchCommand(draftGlobal);
+    }
+    if (appMode === 'disabled') {
+      return extraArgs.trim();
+    }
+    const baseOptions = appMode === 'custom' ? appOptions : draftGlobal;
+    return buildLaunchCommand(baseOptions, {
+      extraArgs,
+      customPrefixArgs,
+      customGamescopeArgs,
+    });
+  }, [
+    isGlobalView,
+    draftGlobal,
+    appMode,
+    appOptions,
+    extraArgs,
+    customPrefixArgs,
+    customGamescopeArgs,
+  ]);
+
   const isDirty = useMemo(() => {
     if (!baseline) return false;
-    return !snapshotsEqual(currentSnapshot, baseline);
-  }, [baseline, currentSnapshot]);
+    return (
+      !snapshotsEqual(currentSnapshot, baseline) ||
+      (manualPreviewEdit && manualPreviewText.trim() !== generatedPreview)
+    );
+  }, [baseline, currentSnapshot, manualPreviewEdit, manualPreviewText, generatedPreview]);
 
   const sectionActiveCounts = useMemo(
     () => countActiveBySection(activeOptions, extraArgs, customPrefixArgs, isGlobalView),
@@ -439,29 +534,6 @@ export function LaunchManagerModal({
     [m.modeOptions],
   );
 
-  const generatedPreview = useMemo(() => {
-    if (isGlobalView) {
-      return buildLaunchCommand(draftGlobal);
-    }
-    if (appMode === 'disabled') {
-      return extraArgs.trim();
-    }
-    const baseOptions = appMode === 'custom' ? appOptions : draftGlobal;
-    return buildLaunchCommand(baseOptions, {
-      extraArgs,
-      customPrefixArgs,
-      customGamescopeArgs,
-    });
-  }, [
-    isGlobalView,
-    draftGlobal,
-    appMode,
-    appOptions,
-    extraArgs,
-    customPrefixArgs,
-    customGamescopeArgs,
-  ]);
-
   useEffect(() => {
     if (!manualPreviewEdit) {
       setManualPreviewText(generatedPreview);
@@ -482,6 +554,14 @@ export function LaunchManagerModal({
         next.protonFsr4Upgrade = false;
       } else if (patch.protonFsr4Upgrade === true) {
         next.protonFsr4Rdna3Upgrade = false;
+      }
+      if (patch.protonUseAnrFg === true) {
+        next.protonUseOptiscaler = 'nightly';
+      } else if (
+        patch.protonUseOptiscaler !== undefined &&
+        patch.protonUseOptiscaler !== 'nightly'
+      ) {
+        next.protonUseAnrFg = false;
       }
       return next;
     };
@@ -519,6 +599,33 @@ export function LaunchManagerModal({
 
   const handleReimportFromSteam = async () => {
     if (!appId) return;
+    if (faugusCtx) {
+      const res = await getFaugusGame(faugusCtx.gameId, faugusCtx.isFlatpak);
+      if (!res.ok || !res.found || !res.game) {
+        setBanner({
+          type: 'error',
+          text: m.banners.initError(res.error || `Faugus game not found: ${faugusCtx.gameId}`),
+        });
+        return;
+      }
+      const parsed = parseFaugusGameToCommand(res.game);
+      setFaugusCtx((prev) => (prev ? { ...prev, game: res.game! } : prev));
+      setAppMode('custom');
+      setAppOptions(parsed.options);
+      setExtraArgs(parsed.extraArgs);
+      setCustomPrefixArgs(parsed.customPrefixArgs);
+      setCustomGamescopeArgs(parsed.customGamescopeArgs);
+      const hasAny =
+        parsed.hasManagedFlags ||
+        Boolean(parsed.extraArgs.trim()) ||
+        Boolean(parsed.customPrefixArgs.trim()) ||
+        Boolean(parsed.customGamescopeArgs.trim());
+      setBanner({
+        type: 'info',
+        text: hasAny ? m.banners.reimportedFaugusOk : m.banners.reimportFaugusEmpty,
+      });
+      return;
+    }
     const raw = await getSteamLaunchOptions(appId);
     const parsed = parseLaunchCommand(raw);
     setAppMode('custom');
@@ -562,34 +669,74 @@ export function LaunchManagerModal({
     setBanner(null);
   };
 
-  const buildStoreSnapshot = (): ProfilesStore => {
+  const buildStoreSnapshot = (
+    includeCurrentApp: boolean,
+    overrides?: {
+      global?: LaunchOptionsConfig;
+      appMode?: AppProfileMode;
+      appOptions?: LaunchOptionsConfig;
+      extraArgs?: string;
+      customPrefixArgs?: string;
+      customGamescopeArgs?: string;
+    },
+  ): ProfilesStore => {
     const nextApps = { ...store.apps };
-    if (appId) {
+    if (includeCurrentApp && appId) {
+      const existing = store.apps[String(appId)];
       nextApps[String(appId)] = {
-        mode: appMode,
-        options: appOptions,
-        extraArgs: extraArgs.trim(),
-        customPrefixArgs: customPrefixArgs.trim() || undefined,
-        customGamescopeArgs: customGamescopeArgs.trim() || undefined,
+        mode: overrides?.appMode ?? appMode,
+        options: overrides?.appOptions ?? appOptions,
+        extraArgs: (overrides?.extraArgs ?? extraArgs).trim(),
+        customPrefixArgs: (overrides?.customPrefixArgs ?? customPrefixArgs).trim() || undefined,
+        customGamescopeArgs:
+          (overrides?.customGamescopeArgs ?? customGamescopeArgs).trim() || undefined,
+        faugusGameId: faugusCtx?.gameId ?? existing?.faugusGameId,
+        faugusFlatpak: faugusCtx ? faugusCtx.isFlatpak : existing?.faugusFlatpak,
         updatedAt: new Date().toISOString(),
       };
     }
     return {
       version: 1,
       language,
-      global: draftGlobal,
+      global: overrides?.global ?? draftGlobal,
       apps: nextApps,
     };
   };
 
-  const captureCurrentAsBaseline = () => {
+  const captureCurrentAsBaseline = (
+    includeCurrentApp: boolean,
+    overrides?: {
+      global?: LaunchOptionsConfig;
+      appMode?: AppProfileMode;
+      appOptions?: LaunchOptionsConfig;
+      extraArgs?: string;
+      customPrefixArgs?: string;
+      customGamescopeArgs?: string;
+    },
+  ) => {
+    const nextGlobal = { ...(overrides?.global ?? draftGlobal) };
+    if (!includeCurrentApp) {
+      setBaseline((prev) =>
+        prev
+          ? { ...prev, draftGlobal: nextGlobal }
+          : {
+              draftGlobal: nextGlobal,
+              appMode,
+              appOptions: { ...appOptions },
+              extraArgs,
+              customPrefixArgs,
+              customGamescopeArgs,
+            },
+      );
+      return;
+    }
     setBaseline({
-      draftGlobal: { ...draftGlobal },
-      appMode,
-      appOptions: { ...appOptions },
-      extraArgs,
-      customPrefixArgs,
-      customGamescopeArgs,
+      draftGlobal: nextGlobal,
+      appMode: overrides?.appMode ?? appMode,
+      appOptions: { ...(overrides?.appOptions ?? appOptions) },
+      extraArgs: overrides?.extraArgs ?? extraArgs,
+      customPrefixArgs: overrides?.customPrefixArgs ?? customPrefixArgs,
+      customGamescopeArgs: overrides?.customGamescopeArgs ?? customGamescopeArgs,
     });
   };
 
@@ -598,24 +745,151 @@ export function LaunchManagerModal({
     setBanner(null);
 
     try {
-      const nextStore = buildStoreSnapshot();
-
       if (!isGlobalView && appId) {
+        let nextMode = appMode;
+        let nextOptions = appOptions;
+        let nextExtraArgs = extraArgs;
+        let nextCustomPrefixArgs = customPrefixArgs;
+        let nextCustomGamescopeArgs = customGamescopeArgs;
         const finalCommand = manualPreviewEdit ? manualPreviewText.trim() : generatedPreview;
-        await setSteamLaunchOptions(appId, finalCommand);
+
+        if (manualPreviewEdit) {
+          const parsed = parseLaunchCommand(finalCommand);
+          nextMode =
+            appMode === 'disabled' && !parsed.hasManagedFlags && !parsed.customPrefixArgs
+              ? 'disabled'
+              : 'custom';
+          nextOptions = parsed.options;
+          nextExtraArgs = parsed.extraArgs;
+          nextCustomPrefixArgs = parsed.customPrefixArgs;
+          nextCustomGamescopeArgs = parsed.customGamescopeArgs;
+          setAppMode(nextMode);
+          setAppOptions(nextOptions);
+          setExtraArgs(nextExtraArgs);
+          setCustomPrefixArgs(nextCustomPrefixArgs);
+          setCustomGamescopeArgs(nextCustomGamescopeArgs);
+          setManualPreviewEdit(false);
+        }
+
+        const nextStore = buildStoreSnapshot(true, {
+          appMode: nextMode,
+          appOptions: nextOptions,
+          extraArgs: nextExtraArgs,
+          customPrefixArgs: nextCustomPrefixArgs,
+          customGamescopeArgs: nextCustomGamescopeArgs,
+        });
+
+        let steamCleanupWarn: string | null = null;
+        if (faugusCtx) {
+          const { launchArguments, gameArguments } = buildFaugusLaunchFields(
+            nextMode === 'custom' ? nextOptions : draftGlobal,
+            {
+              extraArgs: nextExtraArgs,
+              customPrefixArgs: nextCustomPrefixArgs,
+              customGamescopeArgs: nextCustomGamescopeArgs,
+            },
+            nextMode === 'disabled',
+          );
+          const faugusRes = await updateFaugusGame({
+            gameId: faugusCtx.gameId,
+            isFlatpak: faugusCtx.isFlatpak,
+            launchArguments,
+            gameArguments,
+          });
+          if (!faugusRes.ok) {
+            throw new Error(faugusRes.error || 'Failed to update Faugus games.json');
+          }
+          if (faugusCtx.hadSteamWrapper && faugusCtx.cleanSteamLaunchOptions) {
+            try {
+              await setSteamLaunchOptions(appId, faugusCtx.cleanSteamLaunchOptions);
+              setFaugusCtx((prev) => (prev ? { ...prev, hadSteamWrapper: false } : prev));
+            } catch (err) {
+              steamCleanupWarn = err instanceof Error ? err.message : String(err);
+            }
+          }
+        } else {
+          await setSteamLaunchOptions(appId, finalCommand);
+        }
+
         const persistRes = await saveProfilesStore(nextStore);
         setStore(nextStore);
-        captureCurrentAsBaseline();
+        captureCurrentAsBaseline(true, {
+          appMode: nextMode,
+          appOptions: nextOptions,
+          extraArgs: nextExtraArgs,
+          customPrefixArgs: nextCustomPrefixArgs,
+          customGamescopeArgs: nextCustomGamescopeArgs,
+        });
+
+        const effectiveAnr =
+          nextMode === 'disabled'
+            ? false
+            : nextMode === 'custom'
+              ? nextOptions.protonUseAnrFg
+              : draftGlobal.protonUseAnrFg;
+
+        let anrWarning: string | null = null;
+        if (effectiveAnr && !(faugusCtx && isFaugusNonProtonRunner(faugusCtx.game.runner))) {
+          setAnrBusy(true);
+          try {
+            const installRes = await installAnrForApp(appId, {
+              faugusGameId: faugusCtx?.gameId,
+              faugusFlatpak: faugusCtx?.isFlatpak,
+            });
+            if (installRes.ok) {
+              setAnrStatus(installRes);
+            } else {
+              anrWarning = m.anr.installFailed(installRes.error || 'unknown error');
+            }
+          } finally {
+            setAnrBusy(false);
+          }
+        } else {
+          const currentAnr = anrStatus ?? (await getAnrStatus(appId));
+          if (currentAnr.ok && currentAnr.installedForApp) {
+            setAnrBusy(true);
+            try {
+              const removeRes = await removeAnrForApp(appId, {
+                faugusGameId: faugusCtx?.gameId,
+                faugusFlatpak: faugusCtx?.isFlatpak,
+              });
+              if (removeRes.ok) {
+                setAnrStatus(removeRes);
+              } else {
+                anrWarning = m.anr.removeFailed(removeRes.error || 'unknown error');
+              }
+            } finally {
+              setAnrBusy(false);
+            }
+          } else if (currentAnr.ok && !anrStatus) {
+            setAnrStatus(currentAnr);
+          }
+        }
+
+        const warnings = [persistRes.warning, steamCleanupWarn, anrWarning].filter(Boolean).join(' ');
         setBanner({
-          type: persistRes.warning ? 'warn' : 'success',
-          text: persistRes.warning
-            ? m.banners.appliedSteamWarn(gameName, persistRes.warning)
-            : m.banners.appliedSteamOk(gameName),
+          type: warnings ? 'warn' : 'success',
+          text: faugusCtx
+            ? warnings
+              ? m.banners.appliedFaugusWarn(gameName, warnings)
+              : m.banners.appliedFaugusOk(gameName)
+            : warnings
+              ? m.banners.appliedSteamWarn(gameName, warnings)
+              : m.banners.appliedSteamOk(gameName),
         });
       } else {
+        let nextGlobal = draftGlobal;
+        if (manualPreviewEdit) {
+          const parsed = parseLaunchCommand(manualPreviewText);
+          nextGlobal = parsed.options;
+          setDraftGlobal(nextGlobal);
+          setManualPreviewEdit(false);
+        }
+
+        const nextStore = buildStoreSnapshot(false, { global: nextGlobal });
         const persistRes = await saveProfilesStore(nextStore);
         setStore(nextStore);
-        captureCurrentAsBaseline();
+        captureCurrentAsBaseline(false, { global: nextGlobal });
         setBanner({
           type: persistRes.warning ? 'warn' : 'success',
           text: persistRes.warning
@@ -638,39 +912,43 @@ export function LaunchManagerModal({
     setBanner(null);
 
     try {
-      const nextStore = buildStoreSnapshot();
-      const persistRes = await saveProfilesStore(nextStore);
-      setStore(nextStore);
-      captureCurrentAsBaseline();
-
-      const boundIds = getGlobalBoundAppIds(nextStore);
-      let appliedCount = 0;
-      const failedIds: string[] = [];
-
-      for (const idStr of boundIds) {
-        const numericId = Number(idStr);
-        if (!Number.isSafeInteger(numericId) || numericId <= 0) continue;
-        const effective = resolveEffectiveCommandForApp(nextStore, idStr);
-        try {
-          await setSteamLaunchOptions(numericId, effective);
-          appliedCount++;
-        } catch {
-          failedIds.push(idStr);
-        }
+      let nextGlobal = draftGlobal;
+      if (manualPreviewEdit) {
+        const parsed = parseLaunchCommand(manualPreviewText);
+        nextGlobal = parsed.options;
+        setDraftGlobal(nextGlobal);
+        setManualPreviewEdit(false);
       }
 
-      if (failedIds.length > 0) {
+      const nextStore = buildStoreSnapshot(false, { global: nextGlobal });
+      const persistRes = await saveProfilesStore(nextStore);
+      setStore(nextStore);
+      captureCurrentAsBaseline(false, { global: nextGlobal });
+
+      const syncRes = await syncGlobalBoundApps(nextStore);
+
+      const latestAnrStatus = await getAnrStatus(appId);
+      if (latestAnrStatus.ok) {
+        setAnrStatus(latestAnrStatus);
+      }
+
+      if (syncRes.failedIds.length > 0) {
         setBanner({
           type: 'warn',
-          text: m.banners.syncPartialFail(appliedCount, failedIds),
+          text: m.banners.syncPartialFail(syncRes.appliedCount, syncRes.failedIds),
+        });
+      } else if (syncRes.anrFailedCount > 0) {
+        setBanner({
+          type: 'warn',
+          text: `${m.banners.syncOk(syncRes.appliedCount)} ${m.anr.syncWarning(syncRes.anrFailedCount)}`,
         });
       } else {
         setBanner({
           type: persistRes.warning ? 'warn' : 'success',
           text:
-            boundIds.length === 0
+            syncRes.total === 0
               ? m.banners.syncEmpty
-              : m.banners.syncOk(appliedCount),
+              : m.banners.syncOk(syncRes.appliedCount),
         });
       }
     } catch (err) {
@@ -794,11 +1072,117 @@ export function LaunchManagerModal({
             key={key}
             {...shared}
             disabled={rowDisabled}
-            value={activeOptions.protonUseOptiscaler}
+            value={activeOptions.protonUseAnrFg ? 'nightly' : activeOptions.protonUseOptiscaler}
             options={optiscalerOptions}
             onChange={(val) => updateActiveOptions({ protonUseOptiscaler: val })}
           />
         );
+
+      case 'protonUseAnrFg': {
+        const statusText = anrBusy
+          ? m.anr.statusInstalling
+          : !isGlobalView && anrStatus?.installedForApp
+            ? m.anr.statusInstalled(anrStatus.installedTag || anrStatus.cachedTag || '')
+            : anrStatus?.hasCache
+              ? m.anr.statusCached(anrStatus.cachedTag || '')
+              : m.anr.statusNotInstalled;
+        const sharedSuffix =
+          anrStatus && (anrStatus.installedCount ?? 0) > 0
+            ? ` · ${m.anr.statusSharedCount(anrStatus.installedCount ?? 0)}`
+            : '';
+
+        return (
+          <OptionToggleRow
+            key={key}
+            {...shared}
+            disabled={rowDisabled || anrBusy}
+            checked={activeOptions.protonUseAnrFg}
+            onChange={(checked) => updateActiveOptions({ protonUseAnrFg: checked })}
+            below={
+              <div className="plm-preset-row">
+                <span className="plm-row-meta">{statusText}{sharedSuffix}</span>
+                {!isGlobalView && appId && anrStatus?.installedForApp && (
+                  <>
+                    <button
+                      type="button"
+                      className="plm-preset-btn"
+                      disabled={anrBusy || saving}
+                      onClick={async () => {
+                        setAnrBusy(true);
+                        try {
+                          const res = await installAnrForApp(appId, {
+                            forceUpdate: true,
+                            faugusGameId: faugusCtx?.gameId,
+                            faugusFlatpak: faugusCtx?.isFlatpak,
+                          });
+                          if (res.ok) {
+                            setAnrStatus(res);
+                            setBanner({ type: 'success', text: m.anr.updatedOk(res.cachedTag || '') });
+                          } else {
+                            setBanner({ type: 'warn', text: m.anr.installFailed(res.error || 'unknown error') });
+                          }
+                        } finally {
+                          setAnrBusy(false);
+                        }
+                      }}
+                    >
+                      {m.anr.checkUpdateBtn}
+                    </button>
+                    <button
+                      type="button"
+                      className="plm-preset-btn"
+                      disabled={anrBusy || saving}
+                      onClick={async () => {
+                        setAnrBusy(true);
+                        try {
+                          const res = await removeAnrForApp(appId, {
+                            faugusGameId: faugusCtx?.gameId,
+                            faugusFlatpak: faugusCtx?.isFlatpak,
+                          });
+                          if (res.ok) {
+                            setAnrStatus(res);
+                            setBanner({ type: 'info', text: m.anr.removedOk });
+                          } else {
+                            setBanner({ type: 'warn', text: m.anr.removeFailed(res.error || 'unknown error') });
+                          }
+                        } finally {
+                          setAnrBusy(false);
+                        }
+                      }}
+                    >
+                      {m.anr.removeBtn}
+                    </button>
+                  </>
+                )}
+                {isGlobalView && anrStatus?.hasCache && (
+                  <button
+                    type="button"
+                    className="plm-preset-btn"
+                    disabled={anrBusy || saving}
+                    onClick={async () => {
+                      setAnrBusy(true);
+                      try {
+                        const res = await cleanAnrCache();
+                        if (res.ok) {
+                          const refreshed = await getAnrStatus(appId);
+                          if (refreshed.ok) setAnrStatus(refreshed);
+                          setBanner({ type: 'info', text: m.anr.cacheCleanedOk });
+                        } else {
+                          setBanner({ type: 'warn', text: m.anr.removeFailed(res.error || 'unknown error') });
+                        }
+                      } finally {
+                        setAnrBusy(false);
+                      }
+                    }}
+                  >
+                    {m.anr.cleanCacheBtn}
+                  </button>
+                )}
+              </div>
+            }
+          />
+        );
+      }
 
       case 'protonHudLevel':
         return (
@@ -1036,13 +1420,18 @@ export function LaunchManagerModal({
     }
   };
 
+  const showConflicts = isGlobalView || appMode !== 'disabled';
   const hudConflict = Boolean(
-    activeOptions.protonHudLevel &&
+    showConflicts &&
+      activeOptions.protonHudLevel &&
       (activeOptions.mangohud ||
         (activeOptions.gamescopeEnabled && activeOptions.gamescopeMangoApp)),
   );
   const mangoGamescopeConflict = Boolean(
-    activeOptions.gamescopeEnabled && activeOptions.mangohud && activeOptions.gamescopeMangoApp,
+    showConflicts &&
+      activeOptions.gamescopeEnabled &&
+      activeOptions.mangohud &&
+      activeOptions.gamescopeMangoApp,
   );
   const globalBoundCount = getGlobalBoundAppIds(store).length;
   const previewValue = manualPreviewEdit ? manualPreviewText : generatedPreview;
@@ -1052,8 +1441,8 @@ export function LaunchManagerModal({
     : isGlobalView
       ? m.subtitleGlobal(activeCount, globalBoundCount)
       : appMode === 'disabled'
-        ? m.subtitleAppDisabled(appId ?? 0)
-        : m.subtitleApp(activeCount, m.modes[appMode], appId ?? 0);
+        ? `${m.subtitleAppDisabled(appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`
+        : `${m.subtitleApp(activeCount, m.modes[appMode], appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`;
 
   const hasBanners = Boolean(
     (!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
@@ -1201,7 +1590,7 @@ export function LaunchManagerModal({
                   disabled={loading || saving}
                   onClick={handleReimportFromSteam}
                 >
-                  {m.reimportSteam}
+                  {faugusCtx ? m.reimportFaugus : m.reimportSteam}
                 </button>
               )}
               <button
