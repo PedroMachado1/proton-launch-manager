@@ -4,6 +4,7 @@ import { PluginSettingsPanel } from './components/PluginSettingsPanel';
 import { getUiStrings } from './domain/i18n';
 import { startAnrLifecycleWatcher } from './services/anrManager';
 import { getCurrentLanguage, loadProfilesStore } from './services/profileStorage';
+import { startProtonManagerWatcher } from './services/protonManager';
 import { startActionBarInjector, type ActionBarInjectorHandle } from './steam/actionBarInjector';
 import { openLaunchModal } from './steam/modalHost';
 
@@ -49,12 +50,22 @@ export default definePlugin(() => {
     });
   };
 
+  const openProtonManager = () => {
+    const title = getUiStrings(getCurrentLanguage()).plugin.protonManagerWindowTitle;
+    openLaunchModal(<LaunchManagerModal initialView="global" initialCategory="protons" />, {
+      title,
+      width: 980,
+      height: 700,
+    });
+  };
+
   let injector: ActionBarInjectorHandle = {
     refreshAll: () => {},
     stop: () => {},
   };
 
   let anrWatcher: { stop: () => void } = { stop: () => {} };
+  let protonWatcher: { stop: () => void } = { stop: () => {} };
 
   try {
     injector = startActionBarInjector(openForApp);
@@ -68,6 +79,12 @@ export default definePlugin(() => {
     console.warn('[ProtonLaunchManager] Failed to start ANR lifecycle watcher:', err);
   }
 
+  try {
+    protonWatcher = startProtonManagerWatcher();
+  } catch (err) {
+    console.warn('[ProtonLaunchManager] Failed to start Proton Manager watcher:', err);
+  }
+
   loadProfilesStore()
     .then(() => {
       injector.refreshAll();
@@ -79,10 +96,16 @@ export default definePlugin(() => {
   return {
     title: 'Proton & Gamescope Launch Manager',
     icon: <PluginIcon />,
-    content: <PluginSettingsPanel onOpenGlobalEditor={openGlobalEditor} />,
+    content: (
+      <PluginSettingsPanel
+        onOpenGlobalEditor={openGlobalEditor}
+        onOpenProtonManager={openProtonManager}
+      />
+    ),
     onDismount() {
       injector.stop();
       anrWatcher.stop();
+      protonWatcher.stop();
     },
   };
 });

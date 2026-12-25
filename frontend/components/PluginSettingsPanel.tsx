@@ -13,6 +13,17 @@ import { getUiStrings } from '../domain/i18n';
 import { countActiveDescriptors } from '../domain/optionList';
 import { getGlobalBoundAppIds, normalizeLanguage } from '../domain/profiles';
 import { createDefaultProfilesStore, type ProfilesStore, type UiLanguage } from '../domain/types';
+import {
+  countManagedProtons,
+  hasAnyProtonUpdate,
+  type ProtonManagerState,
+} from '../domain/protonManager';
+import {
+  acquireProtonManagerActivePoll,
+  getCachedProtonManagerError,
+  getCachedProtonManagerState,
+  subscribeProtonManagerState,
+} from '../services/protonManager';
 import { syncGlobalBoundApps } from '../services/globalSync';
 import { purgeAllPluginData, type PluginPurgeResult } from '../services/pluginCleanup';
 import {
@@ -29,6 +40,7 @@ import { SIDEBAR_STYLES } from './styles';
 
 export interface PluginSettingsPanelProps {
   onOpenGlobalEditor: () => void;
+  onOpenProtonManager: () => void;
 }
 
 const LANGUAGE_OPTIONS = [
@@ -36,7 +48,10 @@ const LANGUAGE_OPTIONS = [
   { data: 'pt-BR' as UiLanguage, label: 'Português (PT-BR)' },
 ];
 
-export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelProps) {
+export function PluginSettingsPanel({
+  onOpenGlobalEditor,
+  onOpenProtonManager,
+}: PluginSettingsPanelProps) {
   const [store, setStore] = useState<ProfilesStore>(() => getCachedStore() ?? createDefaultProfilesStore());
   const [language, setLanguage] = useState<UiLanguage>(() => getCurrentLanguage());
   const [storagePath, setStoragePath] = useState<string>(() => getProfilesFilePath());
@@ -46,6 +61,12 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
   const [purgeConfirm, setPurgeConfirm] = useState<boolean>(false);
   const [purging, setPurging] = useState<boolean>(false);
   const [purgeResult, setPurgeResult] = useState<PluginPurgeResult | null>(null);
+  const [protonState, setProtonState] = useState<ProtonManagerState | null>(() =>
+    getCachedProtonManagerState(),
+  );
+  const [protonError, setProtonError] = useState<string | null>(() =>
+    getCachedProtonManagerError(),
+  );
 
   useEffect(() => {
     loadProfilesStore().then((loaded) => {
@@ -53,11 +74,21 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
       setLanguage(normalizeLanguage(loaded.language));
     });
     refreshProfilesFilePath().then(setStoragePath);
-    return subscribeProfilesStore((next) => {
+    const unsubProfiles = subscribeProfilesStore((next) => {
       setStore(next);
       setLanguage(normalizeLanguage(next.language));
       setStoragePath(getProfilesFilePath());
     });
+    const releasePoll = acquireProtonManagerActivePoll();
+    const unsubProton = subscribeProtonManagerState((next, err) => {
+      setProtonState(next);
+      setProtonError(err);
+    });
+    return () => {
+      unsubProfiles();
+      unsubProton();
+      releasePoll();
+    };
   }, []);
 
   const ui = getUiStrings(language);
@@ -69,6 +100,21 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
   const disabledAppsCount = Object.values(store.apps).filter((a) => a.mode === 'disabled').length;
   const globalPreview = buildLaunchCommand(store.global);
   const fallbackActive = isUsingLocalFallback();
+  const protonCounts = countManagedProtons(protonState);
+  const protonUpdateAvail = hasAnyProtonUpdate(protonState);
+  const protonPill = protonState?.job
+    ? {
+        text:
+          protonState.job.kind === 'remove'
+            ? strings.protonManagerRemovingBadge
+            : strings.protonManagerBusyBadge,
+        cls: 'plm-side-pill--info',
+      }
+    : protonState?.restartRequired
+      ? { text: strings.protonManagerRestartBadge, cls: 'plm-side-pill--warn' }
+      : protonUpdateAvail
+        ? { text: strings.protonManagerUpdateBadge, cls: 'plm-side-pill--ok' }
+        : null;
 
   const handleLanguageChange = (nextLang: UiLanguage) => {
     setLanguage(nextLang);
@@ -137,6 +183,31 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
         <DialogButtonPrimary onClick={onOpenGlobalEditor}>
           {strings.openGlobalEditor}
         </DialogButtonPrimary>
+      </Field>
+
+      <Field
+        label={
+          <span className="plm-side-head">
+            <span>{strings.protonManagerTitle}</span>
+            {protonPill && (
+              <span className={`plm-side-pill ${protonPill.cls}`}>{protonPill.text}</span>
+            )}
+          </span>
+        }
+        description={
+          protonState?.ok
+            ? strings.protonManagerSummary(protonCounts.salkim, protonCounts.ge)
+            : protonError
+              ? <span className="plm-side-msg--error">{protonError}</span>
+              : strings.protonManagerUnavailable
+        }
+        childrenLayout="below"
+        childrenContainerWidth="max"
+        bottomSeparator="standard"
+      >
+        <DialogButton onClick={onOpenProtonManager}>
+          {strings.protonManagerBtn}
+        </DialogButton>
       </Field>
 
       <Field

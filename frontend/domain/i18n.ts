@@ -224,6 +224,89 @@ export interface UiStrings {
     localCacheBadge: string;
     luaOkBadge: string;
     languageLabel: string;
+    protonManagerTitle: string;
+    protonManagerBtn: string;
+    protonManagerSummary: (salkimCount: number, geCount: number) => string;
+    protonManagerUpdateBadge: string;
+    protonManagerRestartBadge: string;
+    protonManagerBusyBadge: string;
+    protonManagerRemovingBadge: string;
+    protonManagerUnavailable: string;
+  };
+  protonManager: {
+    tabTitle: string;
+    title: string;
+    subtitle: string;
+    familySalkim: string;
+    familyGe: string;
+    refreshList: string;
+    refreshingList: string;
+    alwaysUpdatedTitle: (latestName: string) => string;
+    alwaysUpdatedDesc: string;
+    statusNotInstalled: string;
+    statusUpToDate: (tag: string) => string;
+    statusUpdateAvailable: (newest: string, current: string) => string;
+    statusInstalledUnknown: string;
+    statusContains: (tag: string) => string;
+    previousSlotTitle: (prevName: string) => string;
+    previousSlotEmpty: string;
+    previousSlotContains: (tag: string, variant: string) => string;
+    unknownTag: string;
+    autoUpdateLabel: string;
+    autoUpdateDesc: string;
+    variantLabel: string;
+    archLabel: string;
+    installLocationLabel: string;
+    salkimVariants: {
+      x86_64_v3: string;
+      x86_64: string;
+      x86_64_wow64: string;
+    };
+    geArchAuto: (detected: string) => string;
+    geArchX86: string;
+    geArchArm: string;
+    installedSectionTitle: (count: number) => string;
+    installedEmpty: string;
+    availableSectionTitle: (count: number) => string;
+    availableDesc: string;
+    searchPlaceholder: string;
+    loadingReleases: string;
+    noReleasesMatch: (query: string) => string;
+    noReleasesAvailable: string;
+    showAllBtn: (remaining: number) => string;
+    prereleaseBadge: string;
+    noChecksumBadge: string;
+    noBuildBtn: string;
+    installBtn: string;
+    updateBtn: string;
+    upToDateBtn: string;
+    installedBtn: string;
+    installingBtn: string;
+    removingBtn: string;
+    queuedBtn: string;
+    removeBtn: string;
+    confirmRemoveBtn: string;
+    cancelBtn: string;
+    restartTitle: string;
+    restartDesc: string;
+    restartBtn: string;
+    backendErrorTitle: string;
+    loadingState: string;
+    stages: {
+      pending: string;
+      download: (downloaded: string, total: string) => string;
+      downloadUnknown: (downloaded: string) => string;
+      verify: string;
+      extract: string;
+      install: string;
+      remove: string;
+    };
+    jobLabelInstall: (target: string) => string;
+    jobLabelRemove: (target: string) => string;
+    queuedInstallDesc: string;
+    queuedRemoveDesc: string;
+    toastTitleOk: string;
+    toastTitleFail: string;
   };
   actionBar: {
     buttonTitle: string;
@@ -231,6 +314,7 @@ export interface UiStrings {
   };
   plugin: {
     globalWindowTitle: string;
+    protonManagerWindowTitle: string;
   };
   cleanup: {
     tabTitle: string;
@@ -542,6 +626,89 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       localCacheBadge: 'Local Cache',
       luaOkBadge: 'Lua OK',
       languageLabel: 'Language',
+      protonManagerTitle: 'Proton Manager',
+      protonManagerBtn: 'Manage Protons',
+      protonManagerSummary: (salkimCount, geCount) => `Salkim: ${salkimCount} · GE-Proton: ${geCount}`,
+      protonManagerUpdateBadge: 'Update',
+      protonManagerRestartBadge: 'Restart',
+      protonManagerBusyBadge: 'Downloading',
+      protonManagerRemovingBadge: 'Removing',
+      protonManagerUnavailable: 'Loading Proton builds…',
+    },
+    protonManager: {
+      tabTitle: 'Protons',
+      title: 'Proton Manager',
+      subtitle: 'Download, auto-update, and remove GE-Proton and Proton Salkim (Wineland) builds.',
+      familySalkim: 'Proton Salkim (Wineland)',
+      familyGe: 'GE-Proton',
+      refreshList: 'Refresh list',
+      refreshingList: 'Refreshing…',
+      alwaysUpdatedTitle: (latestName) => `Always up to date · ${latestName}`,
+      alwaysUpdatedDesc: 'Keeps only 2 versions: the newest and the previous one for rollback.',
+      statusNotInstalled: 'Not installed',
+      statusUpToDate: (tag) => `Up to date: ${tag}`,
+      statusUpdateAvailable: (newest, current) => `Update available: ${newest} (current: ${current})`,
+      statusInstalledUnknown: 'Installed (unknown version)',
+      statusContains: (tag) => `Contains ${tag}`,
+      previousSlotTitle: (prevName) => `Previous · ${prevName}`,
+      previousSlotEmpty: 'Automatically saved on the next update (max 2 versions kept).',
+      previousSlotContains: (tag, variant) => `${tag}${variant ? ` · ${variant}` : ''}`,
+      unknownTag: 'unknown version',
+      autoUpdateLabel: 'Update automatically',
+      autoUpdateDesc: 'Checks when Steam starts and every 6 hours; never interrupts a running game.',
+      variantLabel: 'Build variant',
+      archLabel: 'Architecture',
+      installLocationLabel: 'Install folder',
+      salkimVariants: {
+        x86_64_v3: 'x86_64_v3 (AVX2 — Recommended)',
+        x86_64: 'x86_64 (Compatible)',
+        x86_64_wow64: 'x86_64_wow64 (WoW64)',
+      },
+      geArchAuto: (detected) => `Automatic (${detected})`,
+      geArchX86: 'x86_64',
+      geArchArm: 'aarch64 (ARM)',
+      installedSectionTitle: (count) => `Installed (${count})`,
+      installedEmpty: 'No numbered builds installed for this family.',
+      availableSectionTitle: (count) => `Available on GitHub (${count})`,
+      availableDesc: 'Verified with SHA-512 checksum when published by the release.',
+      searchPlaceholder: 'Filter releases by tag…',
+      loadingReleases: 'Loading releases from GitHub…',
+      noReleasesMatch: (query) => `No releases match "${query}".`,
+      noReleasesAvailable: 'No releases loaded yet. Click Refresh list.',
+      showAllBtn: (remaining) => `Show all (+${remaining})`,
+      prereleaseBadge: 'Pre-release',
+      noChecksumBadge: 'No checksum',
+      noBuildBtn: 'No build',
+      installBtn: 'Install',
+      updateBtn: 'Update',
+      upToDateBtn: 'Up to date',
+      installedBtn: 'Installed',
+      installingBtn: 'Installing…',
+      removingBtn: 'Removing…',
+      queuedBtn: 'Queued',
+      removeBtn: 'Remove',
+      confirmRemoveBtn: 'Confirm',
+      cancelBtn: 'Cancel',
+      restartTitle: 'Restart Steam to apply changes',
+      restartDesc: 'Steam only detects added or removed Proton folders when it starts.',
+      restartBtn: 'Restart Steam',
+      backendErrorTitle: 'Proton Manager backend unavailable',
+      loadingState: 'Loading installed Proton builds…',
+      stages: {
+        pending: 'Starting…',
+        download: (downloaded, total) => `Downloading ${downloaded} of ${total}`,
+        downloadUnknown: (downloaded) => `Downloading ${downloaded}…`,
+        verify: 'Verifying SHA-512 checksum…',
+        extract: 'Extracting archive…',
+        install: 'Installing build…',
+        remove: 'Removing build…',
+      },
+      jobLabelInstall: (target) => `Installing ${target}`,
+      jobLabelRemove: (target) => `Removing ${target}`,
+      queuedInstallDesc: 'Queued for installation',
+      queuedRemoveDesc: 'Queued for removal',
+      toastTitleOk: 'Proton Manager',
+      toastTitleFail: 'Proton Manager: failed',
     },
     actionBar: {
       buttonTitle: 'Proton & Gamescope Launch Manager',
@@ -549,6 +716,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
     },
     plugin: {
       globalWindowTitle: 'Proton & Gamescope Launch Manager — Global Profile',
+      protonManagerWindowTitle: 'Proton & Gamescope Launch Manager — Protons',
     },
     cleanup: {
       tabTitle: 'Full Removal',
@@ -559,7 +727,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         'Plugin-managed Launch Options in Steam (preserving per-game extra arguments).',
         'Managed launch_arguments in Faugus Launcher (keeping game_arguments and Steam shortcuts intact).',
         'ANR FG add-on files from game prefixes and the shared ANR cache (~/.cache/proton-launch-manager/anr).',
-        'Saved profiles.json and local browser cache.',
+        'Saved profiles.json, proton-manager.json, temporary download files, and local browser cache. Installed Proton builds in compatibilitytools.d are NOT removed.',
       ],
       startBtn: 'Remove all plugin data',
       confirmTitle: 'Are you sure? This action cannot be undone.',
@@ -864,6 +1032,89 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       localCacheBadge: 'Cache Local',
       luaOkBadge: 'Lua OK',
       languageLabel: 'Idioma',
+      protonManagerTitle: 'Gerenciador de Proton',
+      protonManagerBtn: 'Gerenciar Protons',
+      protonManagerSummary: (salkimCount, geCount) => `Salkim: ${salkimCount} · GE-Proton: ${geCount}`,
+      protonManagerUpdateBadge: 'Atualização',
+      protonManagerRestartBadge: 'Reiniciar',
+      protonManagerBusyBadge: 'Baixando',
+      protonManagerRemovingBadge: 'Removendo',
+      protonManagerUnavailable: 'Carregando builds de Proton…',
+    },
+    protonManager: {
+      tabTitle: 'Protons',
+      title: 'Gerenciador de Proton',
+      subtitle: 'Baixe, mantenha atualizado e remova builds do GE-Proton e Proton Salkim (Wineland).',
+      familySalkim: 'Proton Salkim (Wineland)',
+      familyGe: 'GE-Proton',
+      refreshList: 'Atualizar lista',
+      refreshingList: 'Atualizando…',
+      alwaysUpdatedTitle: (latestName) => `Sempre atualizado · ${latestName}`,
+      alwaysUpdatedDesc: 'Mantém sempre no máximo 2 versões: a mais nova e a anterior para rollback.',
+      statusNotInstalled: 'Não instalado',
+      statusUpToDate: (tag) => `Atualizado: ${tag}`,
+      statusUpdateAvailable: (newest, current) => `Atualização disponível: ${newest} (atual: ${current})`,
+      statusInstalledUnknown: 'Instalado (versão desconhecida)',
+      statusContains: (tag) => `Contém ${tag}`,
+      previousSlotTitle: (prevName) => `Anterior · ${prevName}`,
+      previousSlotEmpty: 'Salva automaticamente na próxima atualização (máx. 2 versões).',
+      previousSlotContains: (tag, variant) => `${tag}${variant ? ` · ${variant}` : ''}`,
+      unknownTag: 'versão desconhecida',
+      autoUpdateLabel: 'Atualizar automaticamente',
+      autoUpdateDesc: 'Verifica ao iniciar a Steam e a cada 6 horas; nunca interrompe um jogo em execução.',
+      variantLabel: 'Variante do build',
+      archLabel: 'Arquitetura',
+      installLocationLabel: 'Pasta de instalação',
+      salkimVariants: {
+        x86_64_v3: 'x86_64_v3 (AVX2 — Padrão)',
+        x86_64: 'x86_64 (Compatível)',
+        x86_64_wow64: 'x86_64_wow64 (WoW64)',
+      },
+      geArchAuto: (detected) => `Automática (${detected})`,
+      geArchX86: 'x86_64',
+      geArchArm: 'aarch64 (ARM)',
+      installedSectionTitle: (count) => `Instalados (${count})`,
+      installedEmpty: 'Nenhuma versão numerada instalada para esta família.',
+      availableSectionTitle: (count) => `Versões disponíveis no GitHub (${count})`,
+      availableDesc: 'Verificadas com checksum SHA-512 quando publicado pela release.',
+      searchPlaceholder: 'Filtrar versões por tag…',
+      loadingReleases: 'Carregando versões do GitHub…',
+      noReleasesMatch: (query) => `Nenhuma versão corresponde a "${query}".`,
+      noReleasesAvailable: 'Nenhuma versão carregada ainda. Clique em Atualizar lista.',
+      showAllBtn: (remaining) => `Mostrar todas (+${remaining})`,
+      prereleaseBadge: 'Pré-lançamento',
+      noChecksumBadge: 'Sem checksum',
+      noBuildBtn: 'Sem build',
+      installBtn: 'Instalar',
+      updateBtn: 'Atualizar',
+      upToDateBtn: 'Atualizado',
+      installedBtn: 'Instalado',
+      installingBtn: 'Instalando…',
+      removingBtn: 'Removendo…',
+      queuedBtn: 'Na fila',
+      removeBtn: 'Remover',
+      confirmRemoveBtn: 'Confirmar',
+      cancelBtn: 'Cancelar',
+      restartTitle: 'Reinicie a Steam para aplicar as alterações',
+      restartDesc: 'A Steam só detecta pastas de Proton adicionadas ou removidas ao iniciar.',
+      restartBtn: 'Reiniciar Steam',
+      backendErrorTitle: 'Backend do Gerenciador de Proton indisponível',
+      loadingState: 'Carregando builds de Proton instalados…',
+      stages: {
+        pending: 'Iniciando…',
+        download: (downloaded, total) => `Baixando ${downloaded} de ${total}`,
+        downloadUnknown: (downloaded) => `Baixando ${downloaded}…`,
+        verify: 'Verificando checksum SHA-512…',
+        extract: 'Extraindo arquivo…',
+        install: 'Instalando build…',
+        remove: 'Removendo build…',
+      },
+      jobLabelInstall: (target) => `Instalando ${target}`,
+      jobLabelRemove: (target) => `Removendo ${target}`,
+      queuedInstallDesc: 'Na fila para instalação',
+      queuedRemoveDesc: 'Na fila para remoção',
+      toastTitleOk: 'Gerenciador de Proton',
+      toastTitleFail: 'Gerenciador de Proton: falha',
     },
     actionBar: {
       buttonTitle: 'Gerenciador Proton & Gamescope',
@@ -871,6 +1122,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
     },
     plugin: {
       globalWindowTitle: 'Proton & Gamescope Launch Manager — Perfil Global',
+      protonManagerWindowTitle: 'Proton & Gamescope Launch Manager — Protons',
     },
     cleanup: {
       tabTitle: 'Exclusão Total',
@@ -881,7 +1133,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
         'Launch Options gerenciadas pelo plugin nos jogos da Steam (preservando argumentos extras de cada jogo).',
         'launch_arguments gerenciados no Faugus Launcher (mantendo game_arguments e atalhos na Steam intactos).',
         'Arquivos do addon ANR FG nos prefixos dos jogos e o cache compartilhado (~/.cache/proton-launch-manager/anr).',
-        'Arquivo profiles.json salvo e cache local do navegador.',
+        'Arquivos profiles.json e proton-manager.json salvos, temporários de download e cache local do navegador. Os Protons instalados em compatibilitytools.d NÃO são removidos.',
       ],
       startBtn: 'Excluir tudo do plugin',
       confirmTitle: 'Tem certeza? Essa ação não pode ser desfeita.',

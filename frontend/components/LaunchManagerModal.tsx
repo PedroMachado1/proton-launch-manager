@@ -91,10 +91,16 @@ import {
   getSteamLaunchOptions,
   setSteamLaunchOptions,
 } from '../services/steamApps';
+import { hasAnyProtonUpdate } from '../domain/protonManager';
+import {
+  getCachedProtonManagerState,
+  subscribeProtonManagerState,
+} from '../services/protonManager';
 import {
   ArrowLeftIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
   EditIcon,
   ErrorIcon,
   GlobeIcon,
@@ -114,11 +120,13 @@ import {
   OptionTextRow,
   OptionToggleRow,
 } from './OptionControls';
+import { ProtonManagerPane } from './ProtonManagerPane';
 import { MODAL_STYLES } from './styles';
 
 export interface LaunchManagerModalProps {
   appId?: number;
   initialView?: 'app' | 'global';
+  initialCategory?: CategoryFilterId | 'protons' | 'cleanup';
   parentWindow?: Window;
   closeModal?: () => void;
 }
@@ -238,6 +246,7 @@ function ModalFrame({
 export function LaunchManagerModal({
   appId,
   initialView = appId ? 'app' : 'global',
+  initialCategory,
   parentWindow,
   closeModal,
 }: LaunchManagerModalProps) {
@@ -248,7 +257,13 @@ export function LaunchManagerModal({
   const [viewContext, setViewContext] = useState<'app' | 'global'>(
     appId ? initialView : 'global',
   );
-  const [category, setCategory] = useState<CategoryFilterId | 'cleanup'>('salkim');
+  const [category, setCategory] = useState<CategoryFilterId | 'protons' | 'cleanup'>(
+    initialCategory ?? 'salkim',
+  );
+  const [protonHasBadge, setProtonHasBadge] = useState<boolean>(() => {
+    const pm = getCachedProtonManagerState();
+    return Boolean(pm?.job || hasAnyProtonUpdate(pm) || pm?.restartRequired);
+  });
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
@@ -321,6 +336,12 @@ export function LaunchManagerModal({
     const opener = parentWindow ?? window;
     setIsPopout(hostWin !== opener && !hostWin.name?.startsWith('SP Desktop_'));
   }, [parentWindow]);
+
+  useEffect(() => {
+    return subscribeProtonManagerState((pm) => {
+      setProtonHasBadge(Boolean(pm?.job || hasAnyProtonUpdate(pm) || pm?.restartRequired));
+    });
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -553,13 +574,14 @@ export function LaunchManagerModal({
   );
 
   const isCleanupView = category === 'cleanup';
+  const isProtonManagerView = category === 'protons';
+  const isUtilityView = isCleanupView || isProtonManagerView;
 
-  const effectiveCategory: CategoryFilterId =
-    isCleanupView
+  const effectiveCategory: CategoryFilterId = isUtilityView
+    ? 'all'
+    : searchQuery.trim() && category !== 'active'
       ? 'all'
-      : searchQuery.trim() && category !== 'active'
-        ? 'all'
-        : category;
+      : category;
 
   const activeOptiscalerPresetId = useMemo(
     () => detectOptiscalerQuickPreset(activeOptions),
@@ -1659,7 +1681,7 @@ export function LaunchManagerModal({
 
   const activeCategoryMeta = useMemo(() => {
     if (
-      isCleanupView ||
+      isUtilityView ||
       searchQuery.trim() ||
       effectiveCategory === 'all' ||
       effectiveCategory === 'active'
@@ -1680,7 +1702,7 @@ export function LaunchManagerModal({
       title: sec.title,
       subtitle: sec.subtitle,
     };
-  }, [isCleanupView, searchQuery, effectiveCategory, m.extrasPane, sectionsMeta]);
+  }, [isUtilityView, searchQuery, effectiveCategory, m.extrasPane, sectionsMeta]);
 
   const headerSubtitle = loading
     ? m.loadingText
@@ -1691,7 +1713,7 @@ export function LaunchManagerModal({
         : `${m.subtitleApp(activeCount, m.modes[appMode], appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`;
 
   const hasBanners = Boolean(
-    !isCleanupView &&
+    !isUtilityView &&
       ((!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
         hudConflict ||
         mangoGamescopeConflict ||
@@ -1699,7 +1721,7 @@ export function LaunchManagerModal({
         banner),
   );
 
-  const selectCategory = (nextCat: CategoryFilterId | 'cleanup') => {
+  const selectCategory = (nextCat: CategoryFilterId | 'protons' | 'cleanup') => {
     setCategory(nextCat);
     setSearchQuery('');
     if (nextCat !== 'cleanup') {
@@ -1753,7 +1775,7 @@ export function LaunchManagerModal({
             <div className="plm-nav-list" role="tablist" aria-orientation="vertical">
               {sectionsMeta.map((sec) => {
                 const count = sectionActiveCounts[sec.id];
-                const isActive = !isCleanupView && effectiveCategory === sec.id;
+                const isActive = !isUtilityView && effectiveCategory === sec.id;
                 return (
                   <button
                     key={sec.id}
@@ -1779,9 +1801,9 @@ export function LaunchManagerModal({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={!isCleanupView && effectiveCategory === 'extras'}
+                  aria-selected={!isUtilityView && effectiveCategory === 'extras'}
                   className="plm-nav-item"
-                  data-active={!isCleanupView && effectiveCategory === 'extras' ? 'true' : 'false'}
+                  data-active={!isUtilityView && effectiveCategory === 'extras' ? 'true' : 'false'}
                   onClick={() => selectCategory('extras')}
                 >
                   <span className="plm-nav-item-left">
@@ -1801,9 +1823,9 @@ export function LaunchManagerModal({
               <button
                 type="button"
                 role="tab"
-                aria-selected={!isCleanupView && effectiveCategory === 'active'}
+                aria-selected={!isUtilityView && effectiveCategory === 'active'}
                 className="plm-nav-item"
-                data-active={!isCleanupView && effectiveCategory === 'active' ? 'true' : 'false'}
+                data-active={!isUtilityView && effectiveCategory === 'active' ? 'true' : 'false'}
                 onClick={() => selectCategory('active')}
               >
                 <span className="plm-nav-item-left">
@@ -1820,9 +1842,9 @@ export function LaunchManagerModal({
               <button
                 type="button"
                 role="tab"
-                aria-selected={!isCleanupView && effectiveCategory === 'all'}
+                aria-selected={!isUtilityView && effectiveCategory === 'all'}
                 className="plm-nav-item"
-                data-active={!isCleanupView && effectiveCategory === 'all' ? 'true' : 'false'}
+                data-active={!isUtilityView && effectiveCategory === 'all' ? 'true' : 'false'}
                 onClick={() => selectCategory('all')}
               >
                 <span className="plm-nav-item-left">
@@ -1833,6 +1855,21 @@ export function LaunchManagerModal({
               </button>
 
               <div className="plm-nav-sep" />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isProtonManagerView}
+                className="plm-nav-item"
+                data-active={isProtonManagerView ? 'true' : 'false'}
+                onClick={() => selectCategory('protons')}
+              >
+                <span className="plm-nav-item-left">
+                  <DownloadIcon className="plm-nav-icon" />
+                  <span className="plm-nav-item-label">{ui.protonManager.tabTitle}</span>
+                </span>
+                {protonHasBadge && <span className="plm-nav-count--dot" />}
+              </button>
 
               <button
                 type="button"
@@ -1881,7 +1918,7 @@ export function LaunchManagerModal({
               <button
                 type="button"
                 className="plm-nav-action plm-nav-action--danger"
-                disabled={loading || saving || controlsReadOnly}
+                disabled={loading || saving || controlsReadOnly || isUtilityView}
                 onClick={handleReset}
               >
                 <ResetIcon className="plm-nav-action-icon" />
@@ -1891,7 +1928,7 @@ export function LaunchManagerModal({
           </aside>
 
           <section className="plm-main">
-            {!isCleanupView && (
+            {!isUtilityView && (
               <div className="plm-toolbar">
                 <div className="plm-search-wrap">
                   <SearchIcon className="plm-search-icon" />
@@ -2000,7 +2037,9 @@ export function LaunchManagerModal({
             )}
 
             <div className="plm-list-scroll">
-              {isCleanupView ? (
+              {isProtonManagerView ? (
+                <ProtonManagerPane language={language} />
+              ) : isCleanupView ? (
                 <div className="plm-cleanup-pane">
                   <div className="plm-category-header">
                     <h3 className="plm-category-title">{ui.cleanup.title}</h3>
@@ -2186,7 +2225,7 @@ export function LaunchManagerModal({
           </section>
         </div>
 
-        {!isCleanupView && (
+        {!isUtilityView && (
         <footer className="plm-footer">
           {!manualPreviewEdit ? (
             <div className="plm-footer-cmd">

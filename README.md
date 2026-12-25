@@ -10,6 +10,7 @@ Setting up `PROTON_*` variables, `gamemoderun`, `mangohud`, and `gamescope` flag
 - **Global, Custom, and Disabled scopes**: share a default global profile across games while preserving per-game extra arguments, override an individual game with one click, or disable managed flags cleanly. Batch-sync updates to all Global-bound games at once.
 - **Live search, filters & inline details**: filter by text, section, or active options, view concise inline descriptions and expand usage or conflict/anti-cheat warnings on demand, preview or edit the assembled command live, and use `Discard` / `Apply` safely.
 - **English by default with Portuguese (`pt-BR`) toggle**: switch languages on the fly from the modal header or the Millennium plugin panel.
+- **Built-in Proton Manager**: download, remove, and keep **GE-Proton** and **Proton Salkim (Wineland)** (`x86_64_v3`, `x86_64`, `x86_64_wow64`) up to date directly from Steam with SHA-512 verification, optional auto-updates, and `*-latest` / `*-previous` rotation (always keeps at most 2 versions).
 
 ## Screenshots
 
@@ -47,7 +48,7 @@ The plugin runs a React frontend inside Steam's desktop UI paired with a small L
 Download the release `.zip` archive and extract the `proton-launch-manager` folder into `~/.local/share/millennium/plugins/`:
 
 ```sh
-unzip proton-launch-manager-v1.5.1.zip -d ~/.local/share/millennium/plugins/
+unzip proton-launch-manager-v1.6.0.zip -d ~/.local/share/millennium/plugins/
 ```
 
 Restart Steam completely, open **Millennium -> Plugins**, and enable **Proton & Gamescope Launch Manager**.

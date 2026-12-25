@@ -17,6 +17,7 @@ const MILLENNIUM_PRELOADED_MODULES = new Set([
   'fs',
   'regex',
   'datetime',
+  'ffi',
 ]);
 
 test('backend/main.lua usa apenas módulos pré-carregados válidos do Millennium v3', () => {
@@ -50,6 +51,14 @@ test('backend/main.lua expõe funções RPC globais, chama millennium.ready() e 
   assert.match(source, /function\s+reconcile_anr\s*\(/);
   assert.match(source, /function\s+clean_anr_cache\s*\(/);
   assert.match(source, /function\s+purge_all_data\s*\(/);
+  assert.match(source, /function\s+get_proton_manager_state\s*\(/);
+  assert.match(source, /function\s+get_proton_releases\s*\(/);
+  assert.match(source, /function\s+refresh_proton_releases\s*\(/);
+  assert.match(source, /function\s+update_proton_settings\s*\(/);
+  assert.match(source, /function\s+install_proton_release\s*\(/);
+  assert.match(source, /function\s+install_proton_latest\s*\(/);
+  assert.match(source, /function\s+remove_proton_tool\s*\(/);
+  assert.match(source, /function\s+cancel_proton_job\s*\(/);
   assert.match(source, /millennium\.ready\s*\(\s*\)/);
   assert.equal(
     /created\s*==\s*nil/.test(source),
@@ -1429,6 +1438,919 @@ assert(not exists(${JSON.stringify(profilesPath)}), "profiles.json should be gon
     assert.ok(restoredIni.includes('DisableHudless=true'), 'DisableHudless should be restored to true');
     assert.equal(restoredIni.includes('FGNvngxReplacement='), false, 'FGNvngxReplacement should be removed');
     assert.equal(fs.existsSync(cfgDir), false, 'empty config dir should be removed');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+function createFakeProtonArchive(
+  tmpRoot: string,
+  folderName: string,
+  internalVdfName: string,
+  displayName: string,
+  timestamp: string,
+  ext: '.tar.xz' | '.tar.gz',
+): { archivePath: string; sha512: string; size: number } {
+  const stage = path.join(tmpRoot, `src-${folderName}`);
+  const pkgDir = path.join(stage, folderName);
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(pkgDir, 'compatibilitytool.vdf'),
+    `"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "${internalVdfName}"\n    {\n      "install_path" "."\n      "display_name" "${displayName}"\n      "from_oslist" "windows"\n      "to_oslist" "linux"\n    }\n  }\n}\n`,
+  );
+  fs.writeFileSync(path.join(pkgDir, 'version'), `${timestamp} ${displayName}\n`);
+  fs.writeFileSync(path.join(pkgDir, 'proton'), '#!/bin/sh\necho ok\n');
+
+  const archivePath = path.join(tmpRoot, `${folderName}${ext}`);
+  const tarFlag = ext === '.tar.xz' ? '-cJf' : '-czf';
+  execFileSync('tar', [tarFlag, archivePath, '-C', stage, folderName]);
+  const buf = fs.readFileSync(archivePath);
+  const sha512 = crypto.createHash('sha512').update(buf).digest('hex');
+  return { archivePath, sha512, size: buf.length };
+}
+
+test('backend/main.lua Proton Manager: parsing GE/Salkim, SHA-512, rotação de 2 versões, compat_log e purge seguro', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-pm-test-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const configRoot = path.join(tmpRoot, 'config');
+    const steamRoot = path.join(tmpRoot, 'steam');
+    const compatDir = path.join(steamRoot, 'compatibilitytools.d');
+    const logsDir = path.join(steamRoot, 'logs');
+    const fakeProc = path.join(tmpRoot, 'proc');
+    fs.mkdirSync(compatDir, { recursive: true });
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.mkdirSync(fakeProc, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(configRoot, { recursive: true });
+
+    // Create archives for Salkim v1, v2, v3 (x86_64_v3) + x86_64 + wow64 and GE v1, v2, v3.
+    const s1 = createFakeProtonArchive(tmpRoot, 'proton-wineland-11.0-20261201-x86_64_v3', 'proton-wineland-11.0-20261201-x86_64_v3-proton', 'proton-wineland-11.0-20261201-x86_64_v3', '1700000001', '.tar.xz');
+    const s2 = createFakeProtonArchive(tmpRoot, 'proton-wineland-11.0-20261210-x86_64_v3', 'proton-wineland-11.0-20261210-x86_64_v3-proton', 'proton-wineland-11.0-20261210-x86_64_v3', '1700000002', '.tar.xz');
+    const s3 = createFakeProtonArchive(tmpRoot, 'proton-wineland-11.0-20261220-x86_64_v3', 'proton-wineland-11.0-20261220-x86_64_v3-proton', 'proton-wineland-11.0-20261220-x86_64_v3', '1700000003', '.tar.xz');
+    const s1Base = createFakeProtonArchive(tmpRoot, 'proton-wineland-11.0-20261201-x86_64', 'proton-wineland-11.0-20261201-x86_64-proton', 'proton-wineland-11.0-20261201-x86_64', '1700000001', '.tar.xz');
+    const s1Wow = createFakeProtonArchive(tmpRoot, 'proton-wineland-11.0-20261201-x86_64_wow64', 'proton-wineland-11.0-20261201-x86_64_wow64-proton', 'proton-wineland-11.0-20261201-x86_64_wow64', '1700000001', '.tar.xz');
+
+    const g1 = createFakeProtonArchive(tmpRoot, 'GE-Proton11-17-x86_64', 'GE-Proton11-17-x86_64', 'GE-Proton11-17-x86_64', '1700000101', '.tar.gz');
+    const g2 = createFakeProtonArchive(tmpRoot, 'GE-Proton11-18-x86_64', 'GE-Proton11-18-x86_64', 'GE-Proton11-18-x86_64', '1700000102', '.tar.gz');
+    const g3 = createFakeProtonArchive(tmpRoot, 'GE-Proton11-19-x86_64', 'GE-Proton11-19-x86_64', 'GE-Proton11-19-x86_64', '1700000103', '.tar.gz');
+
+    // External build installed by ProtonUp-Qt + unmanaged tool Luxtorpeda.
+    const extGe = path.join(compatDir, 'GE-Proton11-10-x86_64');
+    fs.mkdirSync(extGe, { recursive: true });
+    fs.writeFileSync(
+      path.join(extGe, 'compatibilitytool.vdf'),
+      '"compatibilitytools" { "compat_tools" { "GE-Proton11-10-x86_64" { "display_name" "GE-Proton11-10-x86_64" } } }',
+    );
+    const luxDir = path.join(compatDir, 'Luxtorpeda');
+    fs.mkdirSync(luxDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(luxDir, 'compatibilitytool.vdf'),
+      '"compatibilitytools" { "compat_tools" { "luxtorpeda" { "display_name" "Luxtorpeda" } } }',
+    );
+
+    // Write compat_log.txt containing GE-Proton11-10-x86_64 (managed) and another tool name that isn't in managed dir.
+    fs.writeFileSync(
+      path.join(logsDir, 'compat_log.txt'),
+      [
+        '[2026-12-25 10:00:00] Client version: 1700000000',
+        `[2026-12-25 10:00:01] Processing local tool list at ${compatDir}/GE-Proton11-10-x86_64/compatibilitytool.vdf...`,
+        '[2026-12-25 10:00:01] Registering tool GE-Proton11-10-x86_64, AppID 0',
+        `[2026-12-25 10:00:02] Processing local tool list at ${compatDir}/SomeRemovedUnmanagedTool/compatibilitytool.vdf...`,
+        '[2026-12-25 10:00:02] Registering tool SomeRemovedUnmanagedTool, AppID 0',
+      ].join('\r\n') + '\r\n',
+    );
+
+    // Create leftover scratch dir to confirm purge_all_data removes it while preserving Proton builds.
+    fs.mkdirSync(path.join(compatDir, '.proton-manager.tmp'), { recursive: true });
+
+    const fixtures = {
+      s1, s2, s3, s1Base, s1Wow, g1, g2, g3,
+    };
+    const fixturesJsonPath = path.join(tmpRoot, 'fixtures.json');
+    fs.writeFileSync(fixturesJsonPath, JSON.stringify(fixtures));
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local steam_root = ${JSON.stringify(steamRoot)}
+local compat_dir = ${JSON.stringify(compatDir)}
+local fixtures_raw = io.open(${JSON.stringify(fixturesJsonPath)}, "rb"):read("*a")
+local current_phase = 1
+local bad_checksum = false
+
+local function sh_q(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+local function exists(p) local _, c = utils_mod.exec("test -e " .. sh_q(p)); return c == 0 end
+local function is_dir(p) local _, c = utils_mod.exec("test -d " .. sh_q(p)); return c == 0 end
+local function is_file(p) local _, c = utils_mod.exec("test -f " .. sh_q(p)); return c == 0 end
+local fs_mod = {
+  exists = exists,
+  is_directory = is_dir,
+  is_file = is_file,
+  create_directories = function(p) local _, c = utils_mod.exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = utils_mod.exec("rm -rf " .. sh_q(p)); return c == 0 and 1 or nil, c == 0 and nil or "rm failed" end,
+  rename = function(a, b) return os.rename(a, b) end,
+  canonical = function(p)
+    local out, c = utils_mod.exec("readlink -f " .. sh_q(p))
+    return c == 0 and (out:gsub("%s+$", "")) or p
+  end,
+  file_size = function(p)
+    local out, c = utils_mod.exec("stat -c %s " .. sh_q(p))
+    return c == 0 and tonumber(out) or nil
+  end,
+  last_write_time = function(p)
+    local out, c = utils_mod.exec("stat -c %Y " .. sh_q(p))
+    return c == 0 and tonumber(out) or nil
+  end,
+  space_info = function()
+    return { capacity = 1e12, free = 1e11, available = 1e11 }
+  end,
+  list = function(p)
+    local out, c = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil, "cannot list" end
+    local items = {}
+    for name in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. name
+      table.insert(items, { name = name, path = full, is_file = is_file(full), is_directory = is_dir(full) })
+    end
+    return items
+  end,
+}
+
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then
+        return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n"):gsub("\\r", "\\\\r") .. '"'
+      elseif t == "number" or t == "boolean" then
+        return tostring(v)
+      elseif t == "table" then
+        local is_arr = (#v > 0)
+        if is_arr then
+          local parts = {}
+          for i = 1, #v do table.insert(parts, ser(v[i])) end
+          return "[" .. table.concat(parts, ",") .. "]"
+        else
+          local parts = {}
+          for k, val in pairs(v) do
+            table.insert(parts, ser(tostring(k)) .. ":" .. ser(val))
+          end
+          return "{" .. table.concat(parts, ",") .. "}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb"))
+    f:write(str)
+    f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+
+local fixtures = json_mod.decode(fixtures_raw)
+local url_map = {}
+local sha_map = {}
+for _, info in pairs(fixtures) do
+  local base = info.archivePath:match("([^/]+)$")
+  local stem = base:gsub("%.tar%.[gx]z$", "")
+  url_map["file://" .. info.archivePath] = info.archivePath
+  sha_map["file://" .. info.archivePath:gsub(base .. "$", stem .. ".sha512sum")] = info.sha512
+end
+
+local function make_salkim_release(tag, assets)
+  return { tag_name = tag, published_at = "2026-12-20T00:00:00Z", prerelease = false, draft = false, assets = assets }
+end
+
+local function asset_pair(info)
+  local base = info.archivePath:match("([^/]+)$")
+  local stem = base:gsub("%.tar%.[gx]z$", "")
+  return {
+    { name = base, browser_download_url = "file://" .. info.archivePath, size = info.size },
+    { name = stem .. ".sha512sum", browser_download_url = "file://" .. info.archivePath:gsub(base .. "$", stem .. ".sha512sum"), size = 140 },
+  }
+end
+
+local function merge_pairs(...)
+  local out = {}
+  for i = 1, select("#", ...) do
+    local p = select(i, ...)
+    for _, x in ipairs(p) do table.insert(out, x) end
+  end
+  return out
+end
+
+local http_mod = {
+  get = function(url)
+    if sha_map[url] then
+      local h = bad_checksum and string.rep("a", 128) or sha_map[url]
+      return { status = 200, body = h .. "  archive\\n" }
+    end
+    if url:find("salkim-api", 1, true) then
+      local list = {}
+      if current_phase >= 3 then table.insert(list, make_salkim_release("wineland-11.0-20261220", asset_pair(fixtures.s3))) end
+      if current_phase >= 2 then table.insert(list, make_salkim_release("wineland-11.0-20261210", asset_pair(fixtures.s2))) end
+      table.insert(list, {
+        tag_name = "cachyos-wineland-11.0-20261205.1rc-slr",
+        published_at = "2026-12-05T00:00:00Z",
+        prerelease = false,
+        draft = false,
+        assets = merge_pairs(asset_pair(fixtures.s1Wow)),
+      })
+      table.insert(list, make_salkim_release("wineland-11.0-20261201", merge_pairs(asset_pair(fixtures.s1), asset_pair(fixtures.s1Base), asset_pair(fixtures.s1Wow))))
+      return { status = 200, body = json_mod.encode(list) }
+    end
+    if url:find("ge-api", 1, true) then
+      local list = {}
+      if current_phase >= 3 then table.insert(list, make_salkim_release("GE-Proton11-19", asset_pair(fixtures.g3))) end
+      if current_phase >= 2 then table.insert(list, make_salkim_release("GE-Proton11-18", asset_pair(fixtures.g2))) end
+      table.insert(list, make_salkim_release("GE-Proton11-17", asset_pair(fixtures.g1)))
+      return { status = 200, body = json_mod.encode(list) }
+    end
+    return { status = 404, body = "" }
+  end,
+  download = function(url, dest)
+    local src = url_map[url]
+    if not src then return { success = false, status = 404 }, "not found" end
+    local _, c = utils_mod.exec("cp " .. sh_q(src) .. " " .. sh_q(dest))
+    return { success = c == 0, status = 200, bytes_written = fs_mod.file_size(dest) }
+  end,
+}
+
+package.preload["millennium"] = function()
+  return { version = function() return "3.0.0" end, steam_path = function() return steam_root end, ready = function() end }
+end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return http_mod end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end, error = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+
+-- 1) Initial state: external GE build detected, unmanaged tool ignored by restartRequired
+local st0 = backend.get_proton_manager_state()
+assert(st0.ok == true)
+assert(st0.settings.salkimVariant == "x86_64_v3", "default Salkim variant must be x86_64_v3")
+assert(st0.restartRequired == false, "unmanaged Luxtorpeda/removed tool must not trigger restartRequired")
+assert(#st0.families.ge.installed == 1 and st0.families.ge.installed[1].name == "GE-Proton11-10-x86_64")
+
+-- 2) Refresh phase 1 (skips RC, picks x86_64_v3 for Salkim and x86_64 for GE when configured)
+assert(backend.update_proton_settings({ geArch = "x86_64" }).ok == true)
+backend.refresh_proton_releases({ family = "all", force = true })
+local st1 = backend.get_proton_manager_state()
+assert(st1.families.salkim.latest.tag == "wineland-11.0-20261201", "expected v1 stable, got " .. tostring(st1.families.salkim.latest and st1.families.salkim.latest.tag))
+assert(st1.families.ge.latest.tag == "GE-Proton11-17", "expected GE-Proton11-17 for x86_64, got " .. tostring(st1.families.ge.latest and st1.families.ge.latest.tag))
+
+-- 3) Install Salkim v1 as Proton-Wineland-latest -> only 1 folder (no previous yet)
+assert(backend.install_proton_latest({ family = "salkim" }).ok == true)
+assert(is_dir(compat_dir .. "/Proton-Wineland-latest"))
+assert(not is_dir(compat_dir .. "/Proton-Wineland-previous"))
+local s1_vdf = io.open(compat_dir .. "/Proton-Wineland-latest/compatibilitytool.vdf", "rb"):read("*a")
+assert(s1_vdf:find('"Proton-Wineland-latest"', 1, true), "Salkim internal VDF key must be rewritten without -proton")
+assert(s1_vdf:find('"display_name" "Proton-Wineland-latest"', 1, true), "Salkim display_name must be rewritten")
+local st_after_s1 = backend.get_proton_manager_state()
+assert(st_after_s1.restartRequired == true, "new Proton-Wineland-latest must require Steam restart")
+
+-- 4) Bad checksum during update must fail and keep v1 intact
+current_phase = 2
+backend.refresh_proton_releases({ family = "all", force = true })
+bad_checksum = true
+backend.install_proton_latest({ family = "salkim" })
+local st_bad = backend.get_proton_manager_state()
+assert(st_bad.lastResult.ok == false and st_bad.lastResult.message:find("SHA%-512"), "expected SHA-512 failure")
+assert(st_bad.families.salkim.latestInstalled == "wineland-11.0-20261201", "v1 must remain intact on bad checksum")
+assert(st_bad.families.salkim.previousInstalled == nil)
+bad_checksum = false
+
+-- 5) Rotate Salkim to v2 -> latest=v2, previous=v1 (with rewritten VDF + version)
+backend.install_proton_latest({ family = "salkim" })
+local st_s2 = backend.get_proton_manager_state()
+assert(st_s2.families.salkim.latestInstalled == "wineland-11.0-20261210")
+assert(st_s2.families.salkim.previousInstalled == "wineland-11.0-20261201")
+local sp_vdf = io.open(compat_dir .. "/Proton-Wineland-previous/compatibilitytool.vdf", "rb"):read("*a")
+local sp_ver = io.open(compat_dir .. "/Proton-Wineland-previous/version", "rb"):read("*a")
+assert(sp_vdf:find('"Proton-Wineland-previous"', 1, true) and sp_vdf:find('"display_name" "Proton-Wineland-previous"', 1, true))
+assert(sp_ver:find("1700000001 Proton%-Wineland%-previous"), "previous version file must preserve timestamp and rewrite name")
+
+-- 6) Rotate Salkim to v3 -> latest=v3, previous=v2 (v1 discarded, max 2 kept!)
+current_phase = 3
+backend.refresh_proton_releases({ family = "all", force = true })
+backend.install_proton_latest({ family = "salkim" })
+local st_s3 = backend.get_proton_manager_state()
+assert(st_s3.families.salkim.latestInstalled == "wineland-11.0-20261220")
+assert(st_s3.families.salkim.previousInstalled == "wineland-11.0-20261210")
+assert(io.open(compat_dir .. "/Proton-Wineland-previous/version", "rb"):read("*a"):find("1700000002 Proton%-Wineland%-previous"))
+assert(io.open(compat_dir .. "/Proton-Wineland-latest/version", "rb"):read("*a"):find("1700000003 Proton%-Wineland%-latest"))
+
+-- 7) In-use protection blocks update and remove
+local pid_dir = ${JSON.stringify(fakeProc)} .. "/99999"
+fs_mod.create_directories(pid_dir)
+local cf = assert(io.open(pid_dir .. "/cmdline", "wb"))
+cf:write("/steam/compatibilitytools.d/Proton-Wineland-previous/proton\\0run")
+cf:close()
+backend.remove_proton_tool({ name = "Proton-Wineland-previous" })
+assert(backend.get_proton_manager_state().lastResult.ok == false and is_dir(compat_dir .. "/Proton-Wineland-previous"))
+os.remove(pid_dir .. "/cmdline")
+os.remove(pid_dir)
+
+-- 8) GE-Proton 2-version rotation (v1 -> v2 -> v3)
+current_phase = 1
+backend.refresh_proton_releases({ family = "ge", force = true })
+backend.install_proton_latest({ family = "ge" })
+current_phase = 2
+backend.refresh_proton_releases({ family = "ge", force = true })
+backend.install_proton_latest({ family = "ge" })
+current_phase = 3
+backend.refresh_proton_releases({ family = "ge", force = true })
+backend.install_proton_latest({ family = "ge" })
+local st_ge = backend.get_proton_manager_state()
+assert(st_ge.families.ge.latestInstalled == "GE-Proton11-19")
+assert(st_ge.families.ge.previousInstalled == "GE-Proton11-18")
+
+-- 9) Settings persistence + variant change + versioned install & remove
+assert(backend.update_proton_settings({ salkimVariant = "x86_64" }).ok == true)
+assert(backend.install_proton_release({ family = "salkim", tag = "wineland-11.0-20261201" }).ok == true)
+assert(is_dir(compat_dir .. "/proton-wineland-11.0-20261201-x86_64"))
+assert(backend.remove_proton_tool({ name = "proton-wineland-11.0-20261201-x86_64" }).ok == true)
+assert(not is_dir(compat_dir .. "/proton-wineland-11.0-20261201-x86_64"))
+
+-- 10) purge_all_data deletes proton-manager.json and .proton-manager.tmp, NEVER installed Protons
+local pm_cfg = ${JSON.stringify(configRoot)} .. "/millennium/plugins/launch-manager/proton-manager.json"
+assert(exists(pm_cfg), "proton-manager.json should exist before purge")
+local pres = backend.purge_all_data()
+assert(pres.ok == true, "purge_all_data failed")
+assert(not exists(pm_cfg), "proton-manager.json must be removed by purge_all_data")
+assert(not exists(compat_dir .. "/.proton-manager.tmp"), ".proton-manager.tmp must be removed by purge_all_data")
+assert(is_dir(compat_dir .. "/Proton-Wineland-latest"), "Proton-Wineland-latest must be preserved")
+assert(is_dir(compat_dir .. "/Proton-Wineland-previous"), "Proton-Wineland-previous must be preserved")
+assert(is_dir(compat_dir .. "/GE-Proton-latest"), "GE-Proton-latest must be preserved")
+assert(is_dir(compat_dir .. "/GE-Proton-previous"), "GE-Proton-previous must be preserved")
+assert(is_dir(compat_dir .. "/GE-Proton11-10-x86_64"), "external GE build must be preserved")
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CONFIG_HOME: configRoot,
+        PLM_TEST_GE_API: 'http://ge-api/releases',
+        PLM_TEST_SALKIM_API: 'http://salkim-api/releases',
+        PLM_TEST_ALLOW_LOCAL_URLS: '1',
+        PLM_TEST_PROC_DIR: fakeProc,
+      },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua Proton Manager: corrotina real LuaJIT com libcurl (file://), timerfd, popen e progresso', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-pm-coro-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const configRoot = path.join(tmpRoot, 'config');
+    const steamRoot = path.join(tmpRoot, 'steam');
+    const compatDir = path.join(steamRoot, 'compatibilitytools.d');
+    const fakeProc = path.join(tmpRoot, 'proc');
+    fs.mkdirSync(compatDir, { recursive: true });
+    fs.mkdirSync(fakeProc, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(configRoot, { recursive: true });
+
+    const s1 = createFakeProtonArchive(
+      tmpRoot,
+      'proton-wineland-11.0-20261222-x86_64_v3',
+      'proton-wineland-11.0-20261222-x86_64_v3-proton',
+      'proton-wineland-11.0-20261222-x86_64_v3',
+      '1700000200',
+      '.tar.xz',
+    );
+    const shaPath = path.join(tmpRoot, 'proton-wineland-11.0-20261222-x86_64_v3.sha512sum');
+    fs.writeFileSync(shaPath, `${s1.sha512}  proton-wineland-11.0-20261222-x86_64_v3.tar.xz\n`);
+    const apiPath = path.join(tmpRoot, 'salkim-releases.json');
+    fs.writeFileSync(
+      apiPath,
+      JSON.stringify([
+        {
+          tag_name: 'wineland-11.0-20261222',
+          published_at: '2026-12-22T00:00:00Z',
+          prerelease: false,
+          draft: false,
+          assets: [
+            {
+              name: 'proton-wineland-11.0-20261222-x86_64_v3.tar.xz',
+              browser_download_url: `file://${s1.archivePath}`,
+              size: s1.size,
+            },
+            {
+              name: 'proton-wineland-11.0-20261222-x86_64_v3.sha512sum',
+              browser_download_url: `file://${shaPath}`,
+              size: fs.statSync(shaPath).size,
+            },
+          ],
+        },
+      ]),
+    );
+
+    const luaHarness = `
+local ffi = require("ffi")
+ffi.cdef [[
+struct pollfd { int fd; short events; short revents; };
+int poll(struct pollfd *fds, unsigned long nfds, int timeout);
+]]
+
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local steam_root = ${JSON.stringify(steamRoot)}
+local sh_q = function(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+local function exists(p) local _, c = utils_mod.exec("test -e " .. sh_q(p)); return c == 0 end
+local function is_dir(p) local _, c = utils_mod.exec("test -d " .. sh_q(p)); return c == 0 end
+local function is_file(p) local _, c = utils_mod.exec("test -f " .. sh_q(p)); return c == 0 end
+local fs_mod = {
+  exists = exists, is_directory = is_dir, is_file = is_file,
+  create_directories = function(p) local _, c = utils_mod.exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = utils_mod.exec("rm -rf " .. sh_q(p)); return c == 0 and 1 or nil, c == 0 and nil or "rm failed" end,
+  rename = function(a, b) return os.rename(a, b) end,
+  canonical = function(p) local out, c = utils_mod.exec("readlink -f " .. sh_q(p)); return c == 0 and (out:gsub("%s+$", "")) or p end,
+  file_size = function(p) local out, c = utils_mod.exec("stat -c %s " .. sh_q(p)); return c == 0 and tonumber(out) or nil end,
+  list = function(p)
+    local out, c = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil end
+    local items = {}
+    for name in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. name
+      table.insert(items, { name = name, path = full, is_file = is_file(full), is_directory = is_dir(full) })
+    end
+    return items
+  end,
+}
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n") .. '"'
+      elseif t == "number" or t == "boolean" then return tostring(v)
+      elseif t == "table" then
+        if #v > 0 then
+          local p = {} for i=1,#v do p[i] = ser(v[i]) end return "["..table.concat(p,",").."]"
+        else
+          local p = {} for k,val in pairs(v) do table.insert(p, ser(tostring(k))..":"..ser(val)) end return "{"..table.concat(p,",").."}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb")) f:write(str) f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+
+-- Minimal poll-based coroutine event loop mirroring Millennium v3
+local watchers = {}
+local ready_q = {}
+local function pump(max_steps)
+  for _ = 1, max_steps do
+    while #ready_q > 0 do
+      local co = table.remove(ready_q, 1)
+      local ok, err = coroutine.resume(co)
+      assert(ok, "coroutine error: " .. tostring(err))
+    end
+    if #watchers == 0 then break end
+    local fds = ffi.new("struct pollfd[?]", #watchers)
+    for i, w in ipairs(watchers) do
+      fds[i - 1].fd = w.fd
+      fds[i - 1].events = 1 -- POLLIN
+      fds[i - 1].revents = 0
+    end
+    local n = ffi.C.poll(fds, #watchers, 1000)
+    assert(n >= 0, "poll failed")
+    local remaining = {}
+    for i, w in ipairs(watchers) do
+      if fds[i - 1].revents ~= 0 then
+        table.insert(ready_q, w.co)
+      else
+        table.insert(remaining, w)
+      end
+    end
+    watchers = remaining
+  end
+end
+
+package.preload["millennium"] = function()
+  return {
+    version = function() return "3.0.0" end,
+    steam_path = function() return steam_root end,
+    ready = function() end,
+    start_coroutine = function(co) table.insert(ready_q, co) end,
+    yield_readable = function(fd)
+      local co = coroutine.running()
+      table.insert(watchers, { fd = fd, co = co })
+      coroutine.yield()
+    end,
+  }
+end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return { get = function() return nil, "must use libcurl" end, download = function() return nil, "must use libcurl" end } end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end, error = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+local r = backend.refresh_proton_releases({ family = "salkim", force = true })
+assert(r.ok == true and r.started == true)
+pump(500)
+local st = backend.get_proton_manager_state()
+assert(st.families.salkim.latest and st.families.salkim.latest.tag == "wineland-11.0-20261222", "libcurl fetch failed: " .. tostring(st.families.salkim.releasesError))
+
+assert(backend.install_proton_latest({ family = "salkim" }).ok == true)
+pump(2000)
+local st2 = backend.get_proton_manager_state()
+assert(st2.lastResult and st2.lastResult.ok == true, "coro install failed: " .. tostring(st2.lastResult and st2.lastResult.message))
+assert(st2.families.salkim.latestInstalled == "wineland-11.0-20261222")
+assert(is_dir(steam_root .. "/compatibilitytools.d/Proton-Wineland-latest"))
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CONFIG_HOME: configRoot,
+        PLM_TEST_SALKIM_API: `file://${apiPath}`,
+        PLM_TEST_ALLOW_LOCAL_URLS: '1',
+        PLM_TEST_PROC_DIR: fakeProc,
+      },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua Proton Manager: regressões da revisão (TTL 200+, reset pm_settings, on_load/on_unload, cancel kind/queued, symlink, root -latest, compat_log intercalado, rollback)', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-pm-reg-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const configRoot = path.join(tmpRoot, 'config');
+    const steamRoot = path.join(tmpRoot, 'steam');
+    const compatDir = path.join(steamRoot, 'compatibilitytools.d');
+    const logsDir = path.join(steamRoot, 'logs');
+    const fakeProc = path.join(tmpRoot, 'proc');
+    fs.mkdirSync(compatDir, { recursive: true });
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.mkdirSync(fakeProc, { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(configRoot, { recursive: true });
+
+    // Archive whose root directory attempts to impersonate GE-Proton-latest in a versioned install.
+    const spoofArchive = createFakeProtonArchive(
+      tmpRoot,
+      'GE-Proton-latest',
+      'GE-Proton-latest',
+      'GE-Proton-latest',
+      '1700000300',
+      '.tar.gz',
+    );
+    const valid1 = createFakeProtonArchive(
+      tmpRoot,
+      'GE-Proton11-20-x86_64',
+      'GE-Proton11-20-x86_64',
+      'GE-Proton11-20-x86_64',
+      '1700000301',
+      '.tar.gz',
+    );
+    const valid2 = createFakeProtonArchive(
+      tmpRoot,
+      'GE-Proton11-21-x86_64',
+      'GE-Proton11-21-x86_64',
+      'GE-Proton11-21-x86_64',
+      '1700000302',
+      '.tar.gz',
+    );
+
+    // Build an external folder + symlink target to verify symlink protection.
+    const realGeDir = path.join(compatDir, 'GE-Proton11-01-x86_64');
+    fs.mkdirSync(realGeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(realGeDir, 'compatibilitytool.vdf'),
+      '"compatibilitytools" { "compat_tools" { "GE-Proton11-01-x86_64" { "display_name" "GE-Proton11-01-x86_64" } } }',
+    );
+
+    // compat_log.txt with an interleaved line between Processing local tool list and Registering tool.
+    fs.writeFileSync(
+      path.join(logsDir, 'compat_log.txt'),
+      [
+        '[2026-12-25 12:00:00] Client version: 1700000000',
+        `[2026-12-25 12:00:01] Processing local tool list at ${compatDir}/GE-Proton11-01-x86_64/compatibilitytool.vdf...`,
+        '[2026-12-25 12:00:01] Unrelated verbose Steam log line interleaved here',
+        '[2026-12-25 12:00:01] Registering tool GE-Proton11-01-x86_64, AppID 0',
+      ].join('\r\n') + '\r\n',
+    );
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local steam_root = ${JSON.stringify(steamRoot)}
+local compat_dir = ${JSON.stringify(compatDir)}
+local spoof_path = ${JSON.stringify(spoofArchive.archivePath)}
+local spoof_sha = ${JSON.stringify(spoofArchive.sha512)}
+local spoof_size = ${spoofArchive.size}
+local v1_path = ${JSON.stringify(valid1.archivePath)}
+local v1_sha = ${JSON.stringify(valid1.sha512)}
+local v1_size = ${valid1.size}
+local v2_path = ${JSON.stringify(valid2.archivePath)}
+local v2_sha = ${JSON.stringify(valid2.sha512)}
+local v2_size = ${valid2.size}
+local events = {}
+local ge_api_calls = 0
+local use_v2 = false
+local fail_rename_target_prev = false
+
+local sh_q = function(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+local function exists(p) local _, c = utils_mod.exec("test -e " .. sh_q(p) .. " || test -L " .. sh_q(p)); return c == 0 end
+local function is_dir(p) local _, c = utils_mod.exec("test -d " .. sh_q(p)); return c == 0 end
+local function is_file(p) local _, c = utils_mod.exec("test -f " .. sh_q(p)); return c == 0 end
+local function is_sym(p) local _, c = utils_mod.exec("test -L " .. sh_q(p)); return c == 0 end
+local fs_mod = {
+  exists = exists, is_directory = is_dir, is_file = is_file, is_symlink = is_sym,
+  create_directories = function(p) local _, c = utils_mod.exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = utils_mod.exec("rm -rf " .. sh_q(p)); return c == 0 and 1 or nil, c == 0 and nil or "rm failed" end,
+  rename = function(a, b)
+    if fail_rename_target_prev and b:match("/GE%-Proton%-previous$") then
+      return false, "simulated rename failure"
+    end
+    return os.rename(a, b)
+  end,
+  canonical = function(p) local out, c = utils_mod.exec("readlink -f " .. sh_q(p)); return c == 0 and (out:gsub("%s+$", "")) or p end,
+  file_size = function(p) local out, c = utils_mod.exec("stat -c %s " .. sh_q(p)); return c == 0 and tonumber(out) or nil end,
+  last_write_time = function(p) local out, c = utils_mod.exec("stat -c %Y " .. sh_q(p)); return c == 0 and tonumber(out) or nil end,
+  list = function(p)
+    local out, c = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil end
+    local items = {}
+    for name in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. name
+      table.insert(items, { name = name, path = full, is_file = is_file(full), is_directory = is_dir(full) })
+    end
+    return items
+  end,
+}
+local json_mod = {
+  encode = function(tbl)
+    local ser
+    ser = function(v)
+      local t = type(v)
+      if t == "string" then return '"' .. v:gsub("\\\\", "\\\\\\\\"):gsub('"', '\\\\"'):gsub("\\n", "\\\\n") .. '"'
+      elseif t == "number" or t == "boolean" then return tostring(v)
+      elseif t == "table" then
+        if #v > 0 then
+          local p = {} for i=1,#v do p[i] = ser(v[i]) end return "["..table.concat(p,",").."]"
+        else
+          local p = {} for k,val in pairs(v) do table.insert(p, ser(tostring(k))..":"..ser(val)) end return "{"..table.concat(p,",").."}"
+        end
+      end
+      return "null"
+    end
+    return ser(tbl)
+  end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb")) f:write(str) f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+
+local sha_map = {
+  ["file://" .. spoof_path .. ".sha512sum"] = spoof_sha,
+  ["file://" .. v1_path .. ".sha512sum"] = v1_sha,
+  ["file://" .. v2_path .. ".sha512sum"] = v2_sha,
+}
+local url_map = {
+  ["file://" .. spoof_path] = spoof_path,
+  ["file://" .. v1_path] = v1_path,
+  ["file://" .. v2_path] = v2_path,
+}
+
+local http_mod = {
+  get = function(url)
+    if sha_map[url] then return { status = 200, body = sha_map[url] .. "  archive\\n" } end
+    if url:find("ge-api", 1, true) then
+      ge_api_calls = ge_api_calls + 1
+      local list = {}
+      if use_v2 then
+        table.insert(list, {
+          tag_name = "GE-Proton11-21", published_at = "2026-12-22T00:00:00Z", prerelease = false, draft = false,
+          assets = {
+            { name = "GE-Proton11-21-x86_64.tar.gz", browser_download_url = "file://" .. v2_path, size = v2_size },
+            { name = "GE-Proton11-21-x86_64.sha512sum", browser_download_url = "file://" .. v2_path .. ".sha512sum", size = 140 },
+          }
+        })
+      else
+        table.insert(list, {
+          tag_name = "GE-Proton11-20", published_at = "2026-12-20T00:00:00Z", prerelease = false, draft = false,
+          assets = {
+            { name = "GE-Proton11-20-x86_64.tar.gz", browser_download_url = "file://" .. v1_path, size = v1_size },
+            { name = "GE-Proton11-20-x86_64.sha512sum", browser_download_url = "file://" .. v1_path .. ".sha512sum", size = 140 },
+          }
+        })
+        table.insert(list, {
+          tag_name = "GE-Proton11-99-spoof", published_at = "2026-12-19T00:00:00Z", prerelease = true, draft = false,
+          assets = {
+            { name = "GE-Proton11-99-spoof-x86_64.tar.gz", browser_download_url = "file://" .. spoof_path, size = spoof_size },
+            { name = "GE-Proton11-99-spoof-x86_64.sha512sum", browser_download_url = "file://" .. spoof_path .. ".sha512sum", size = 140 },
+          }
+        })
+      end
+      -- Pad to 100 entries on page 1 and 2 to mimic GE-Proton (>200 releases).
+      while #list < 100 do
+        table.insert(list, { tag_name = "GE-Proton1-" .. tostring(#list), prerelease = true, draft = false, assets = {} })
+      end
+      return { status = 200, body = json_mod.encode(list) }
+    end
+    return { status = 404, body = "" }
+  end,
+  download = function(url, dest)
+    local src = url_map[url]
+    if not src then return { success = false, status = 404 }, "not found" end
+    local _, c = utils_mod.exec("cp " .. sh_q(src) .. " " .. sh_q(dest))
+    return { success = c == 0, status = 200, bytes_written = fs_mod.file_size(dest) }
+  end,
+}
+
+package.preload["millennium"] = function()
+  return {
+    version = function() return "3.0.0" end,
+    steam_path = function() return steam_root end,
+    ready = function() table.insert(events, "ready") end,
+  }
+end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return http_mod end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return {
+  info = function(_, msg) if tostring(msg):find("loaded") then table.insert(events, "info_loaded") end end,
+  warn = function() end,
+  error = function() end,
+} end
+package.preload["utils"] = function() return utils_mod end
+
+local backend = dofile(backend_path)
+
+-- 1) on_load calls millennium.ready() before starting pm_hooks.on_load
+backend.on_load()
+assert(events[1] == "info_loaded" and events[2] == "ready", "ready must be called on load before hooks")
+
+-- 2) compat_log.txt with interleaved line still recognizes GE-Proton11-01-x86_64 (no false restartRequired)
+assert(backend.get_proton_manager_state().restartRequired == false, "interleaved compat_log line must not trigger false restartRequired")
+
+-- 3) Cache TTL respected even when GE returns 100 items on both pages (200 total)
+backend.update_proton_settings({ geArch = "x86_64", salkimVariant = "x86_64_wow64" })
+local ref1 = backend.refresh_proton_releases({ family = "ge", force = false })
+assert(ref1.ok == true and ref1.started == true and ge_api_calls == 2)
+local ref2 = backend.refresh_proton_releases({ family = "ge", force = false })
+assert(ref2.ok == true and ref2.started == false and ge_api_calls == 2, "TTL must prevent refetch within 10m even with 200 releases")
+
+-- 4) Versioned archive impersonating GE-Proton-latest is rejected
+backend.install_proton_release({ family = "ge", tag = "GE-Proton11-99-spoof" })
+assert(backend.get_proton_manager_state().lastResult.ok == false)
+assert(not exists(compat_dir .. "/GE-Proton-latest"), "spoofed GE-Proton-latest must not be installed")
+
+-- 5) Symlink at GE-Proton-latest is rejected without touching target
+utils_mod.exec("ln -s " .. sh_q(compat_dir .. "/GE-Proton11-01-x86_64") .. " " .. sh_q(compat_dir .. "/GE-Proton-latest"))
+backend.install_proton_latest({ family = "ge" })
+assert(backend.get_proton_manager_state().lastResult.ok == false)
+assert(backend.get_proton_manager_state().lastResult.message:find("symlink"))
+assert(io.open(compat_dir .. "/GE-Proton11-01-x86_64/compatibilitytool.vdf", "rb"):read("*a"):find("GE%-Proton11%-01%-x86_64"))
+os.remove(compat_dir .. "/GE-Proton-latest")
+
+-- 6) Install GE v1, then simulate rotation rename failure -> v1 is restored intact
+backend.install_proton_latest({ family = "ge" })
+assert(backend.get_proton_manager_state().families.ge.latestInstalled == "GE-Proton11-20")
+use_v2 = true
+backend.refresh_proton_releases({ family = "ge", force = true })
+fail_rename_target_prev = true
+backend.install_proton_latest({ family = "ge" })
+assert(backend.get_proton_manager_state().lastResult.ok == false)
+assert(backend.get_proton_manager_state().families.ge.latestInstalled == "GE-Proton11-20", "v1 must be restored after rotation failure")
+assert(not exists(compat_dir .. "/GE-Proton-previous"))
+fail_rename_target_prev = false
+
+-- 7) purge_all_data resets in-memory pm_settings back to defaults
+assert(backend.get_proton_manager_state().settings.salkimVariant == "x86_64_wow64")
+assert(backend.purge_all_data().ok == true)
+assert(backend.get_proton_manager_state().settings.salkimVariant == "x86_64_v3", "pm_settings must reset to default after purge")
+
+-- 8) on_unload cancels further queued runs cleanly (does not throw)
+backend.on_unload()
+assert(backend.cancel_proton_job({ target = "GE-Proton-latest", kind = "install", queued = true }).ok == true)
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CONFIG_HOME: configRoot,
+        PLM_TEST_GE_API: 'http://ge-api/releases',
+        PLM_TEST_ALLOW_LOCAL_URLS: '1',
+        PLM_TEST_PROC_DIR: fakeProc,
+      },
+      stdio: 'pipe',
+    });
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

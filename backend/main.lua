@@ -4,6 +4,15 @@ local http = require("http")
 local json = require("json")
 local logger = require("logger")
 local utils = require("utils")
+local ffi_ok, ffi = pcall(require, "ffi")
+
+local function log_error(msg)
+	if type(logger.error) == "function" then
+		logger:error(msg)
+	else
+		logger:warn(msg)
+	end
+end
 
 local MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
 local ANR_RELEASES_API = "https://api.github.com/repos/apex-compute/ANR/releases/latest"
@@ -1377,7 +1386,7 @@ local function canonical_path(p)
 	if type(fs.canonical) == "function" and fs.exists(cleaned) then
 		local ok, resolved = pcall(fs.canonical, cleaned)
 		if ok and type(resolved) == "string" and resolved ~= "" then
-			return strip_trailing_slashes(resolved)
+			return strip_trailing_slashes(trim_str(resolved))
 		end
 	end
 	return cleaned
@@ -2618,13 +2627,10 @@ function clean_anr_cache()
 		save_anr_manifest(cache_dir, manifest)
 	end
 
-	return {
-		ok = true,
-		removedZip = removed_zip,
-		prunedCache = pruned,
-		remainingCount = count_table_keys(manifest.installed_apps),
-	}
+	return { ok = true, removedZip = removed_zip, prunedCache = pruned, remainingCount = count_table_keys(manifest.installed_apps) }
 end
+
+local pm_hooks = {}
 
 ---@ffi
 ---@return table
@@ -2706,10 +2712,22 @@ function purge_all_data()
 			table.insert(errors, tostring(rm_err or "Failed to remove profiles.json"))
 		else
 			removed_profiles = true
-			remove_dir_if_empty(config_dir)
 		end
-	else
+	end
+
+	-- Remove only Proton Manager settings and temp scratch folder; NEVER delete installed Proton builds.
+	local pm_settings_path = config_dir and (config_dir .. "/proton-manager.json") or nil
+	if pm_settings_path and fs.exists(pm_settings_path) then
+		local call_ok, rm_res, rm_err = pcall(fs.remove, pm_settings_path)
+		if not call_ok or rm_res == false or fs.exists(pm_settings_path) then
+			table.insert(errors, tostring(rm_err or "Failed to remove proton-manager.json"))
+		end
+	end
+	if config_dir then
 		remove_dir_if_empty(config_dir)
+	end
+	if type(pm_hooks.on_purge) == "function" then
+		pcall(pm_hooks.on_purge)
 	end
 
 	return {
@@ -2721,12 +2739,2107 @@ function purge_all_data()
 	}
 end
 
+-- =============================================================================
+-- Proton Manager (GE-Proton & Proton Salkim/Wineland)
+-- =============================================================================
+-- Scoped in an IIFE so LuaJIT's 200-local limit per function is respected.
+;(function()
+
+local PM_WORK_DIR = ".proton-manager.tmp"
+local PM_MARKER_FILE = ".proton-manager"
+local PM_SPACE_FACTOR = 4
+local PM_STARTUP_DELAY_MS = 60 * 1000
+local PM_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+local PM_RETRY_INTERVAL_MS = 30 * 60 * 1000
+local PM_RELEASES_TTL_S = 10 * 60
+local PM_USER_AGENT = "proton-launch-manager (Millennium plugin)"
+local PM_TICK_MS = 10
+local PM_DRAIN_MS = 8
+local PM_BUFFER_SIZE = 256 * 1024
+local PM_EXIT_MARKER = "__PLM_EXIT__:"
+local PM_CLOCK_MONOTONIC = 1
+local PM_CLOCK_BOOTTIME = 7
+local PM_TFD_NONBLOCK = 2048
+local PM_TFD_CLOEXEC = 524288
+local PM_CURLOPT_WRITEDATA = 10001
+local PM_CURLOPT_URL = 10002
+local PM_CURLOPT_ERRORBUFFER = 10010
+local PM_CURLOPT_USERAGENT = 10018
+local PM_CURLOPT_LOW_SPEED_LIMIT = 19
+local PM_CURLOPT_LOW_SPEED_TIME = 20
+local PM_CURLOPT_FAILONERROR = 45
+local PM_CURLOPT_FOLLOWLOCATION = 52
+local PM_CURLOPT_MAXREDIRS = 68
+local PM_CURLOPT_CONNECTTIMEOUT = 78
+local PM_CURLOPT_BUFFERSIZE = 98
+local PM_CURLOPT_NOSIGNAL = 99
+local PM_CURLOPT_PROTOCOLS = 181
+local PM_CURLOPT_REDIR_PROTOCOLS = 182
+local PM_CURLOPT_PROTOCOLS_STR = 10318
+local PM_CURLOPT_REDIR_PROTOCOLS_STR = 10319
+local PM_CURLPROTO_HTTPS = 2
+local PM_CURLINFO_SIZE_DOWNLOAD_T = 0x600008
+local PM_CURLINFO_CONTENT_LENGTH_DOWNLOAD_T = 0x60000F
+local PM_CURLMSG_DONE = 1
+local PM_SIGHUP = 1
+local PM_EINTR = 4
+local PM_EAGAIN = 11
+
+local PM_DETECTED_ARCH = (jit and jit.arch == "arm64") and "aarch64" or "x86_64"
+local PM_GE_ARCHES = { auto = true, x86_64 = true, aarch64 = true }
+local PM_GE_CONCRETE_ARCHES = { x86_64 = true, aarch64 = true }
+local PM_SALKIM_VARIANTS = { x86_64_v3 = true, x86_64 = true, x86_64_wow64 = true }
+
+local PM_FAMILIES = {
+	ge = {
+		id = "ge",
+		label = "GE-Proton",
+		api_url = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases",
+		api_env = "PLM_TEST_GE_API",
+		download_prefix = "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/",
+		latest_name = "GE-Proton-latest",
+		previous_name = "GE-Proton-previous",
+		full_max_pages = 2,
+		full_per_page = 100,
+	},
+	salkim = {
+		id = "salkim",
+		label = "Proton Salkim",
+		api_url = "https://api.github.com/repos/nanomatters/proton-salkim/releases",
+		api_env = "PLM_TEST_SALKIM_API",
+		download_prefix = "https://github.com/nanomatters/proton-salkim/releases/download/",
+		latest_name = "Proton-Wineland-latest",
+		previous_name = "Proton-Wineland-previous",
+		full_max_pages = 1,
+		full_per_page = 100,
+	},
+}
+
+local pm_ffi_ready = false
+if ffi_ok then
+	local cdef_ok = pcall(ffi.cdef, [[
+typedef struct plm_FILE plm_FILE;
+plm_FILE *popen(const char *command, const char *type);
+int pclose(plm_FILE *stream);
+int fileno(plm_FILE *stream);
+plm_FILE *fopen(const char *path, const char *mode);
+int fclose(plm_FILE *stream);
+long read(int fd, void *buf, unsigned long count);
+int close(int fd);
+
+typedef void (*plm_sighandler)(int);
+plm_sighandler signal(int signum, plm_sighandler handler);
+
+typedef struct { long tv_sec; long tv_nsec; } plm_timespec;
+typedef struct { plm_timespec it_interval; plm_timespec it_value; } plm_itimerspec;
+int clock_gettime(int clk_id, plm_timespec *tp);
+int timerfd_create(int clockid, int flags);
+int timerfd_settime(int fd, int flags, const plm_itimerspec *new_value, plm_itimerspec *old_value);
+
+typedef struct plm_curl plm_curl;
+typedef struct plm_curlm plm_curlm;
+typedef struct { int msg; plm_curl *easy_handle; union { void *whatever; int result; } data; } plm_curlmsg;
+plm_curl *curl_easy_init(void);
+int curl_easy_setopt(plm_curl *curl, int option, ...);
+int curl_easy_getinfo(plm_curl *curl, int info, ...);
+void curl_easy_cleanup(plm_curl *curl);
+const char *curl_easy_strerror(int code);
+plm_curlm *curl_multi_init(void);
+int curl_multi_add_handle(plm_curlm *multi, plm_curl *easy);
+int curl_multi_remove_handle(plm_curlm *multi, plm_curl *easy);
+int curl_multi_perform(plm_curlm *multi, int *running_handles);
+int curl_multi_wait(plm_curlm *multi, void *extra_fds, unsigned int extra_nfds, int timeout_ms, int *numfds);
+plm_curlmsg *curl_multi_info_read(plm_curlm *multi, int *msgs_in_queue);
+int curl_multi_cleanup(plm_curlm *multi);
+const char *curl_multi_strerror(int code);
+]])
+	pm_ffi_ready = cdef_ok
+end
+
+local pm_curl_lib = nil
+local pm_curl_err = nil
+local function pm_load_curl()
+	if not pm_ffi_ready then
+		return nil, "FFI is unavailable"
+	end
+	if pm_curl_lib or pm_curl_err then
+		return pm_curl_lib, pm_curl_err
+	end
+	for _, name in ipairs({ "libcurl.so.4", "libcurl-gnutls.so.4", "curl" }) do
+		local ok, lib = pcall(ffi.load, name)
+		if ok then
+			pm_curl_lib = lib
+			return pm_curl_lib, nil
+		end
+	end
+	pm_curl_err = "libcurl could not be loaded"
+	return nil, pm_curl_err
+end
+
+local pm_tasks = {}
+local pm_started = false
+local pm_unloaded = false
+local pm_session_mutated = false
+local pm_job = nil
+local pm_queue = {}
+local pm_last_result = nil
+local pm_settings = nil
+local pm_registered_cache = { stamp = nil, dir = nil, names = nil, checked = false }
+
+local pm_releases = {
+	ge = { list = {}, complete = false, fetched_at = 0, fetching = 0, error = nil, revision = 0 },
+	salkim = { list = {}, complete = false, fetched_at = 0, fetching = 0, error = nil, revision = 0 },
+}
+
+local function pm_has_coroutines()
+	return pm_ffi_ready
+		and type(millennium.start_coroutine) == "function"
+		and type(millennium.yield_readable) == "function"
+end
+
+local function pm_in_coroutine()
+	if not pm_has_coroutines() then
+		return false
+	end
+	local co, is_main = coroutine.running()
+	return co ~= nil and not is_main
+end
+
+local pm_mono_ts = nil
+local function pm_time_ms()
+	if pm_ffi_ready then
+		if not pm_mono_ts then
+			pm_mono_ts = ffi.new("plm_timespec")
+		end
+		if ffi.C.clock_gettime(PM_CLOCK_MONOTONIC, pm_mono_ts) == 0 then
+			return tonumber(pm_mono_ts.tv_sec) * 1000 + math.floor(tonumber(pm_mono_ts.tv_nsec) / 1000000)
+		end
+	end
+	if type(utils.time_ms) == "function" then
+		return utils.time_ms()
+	end
+	return os.time() * 1000
+end
+
+local function pm_spawn(name, fn, ...)
+	local args = { n = select("#", ...), ... }
+	if not pm_has_coroutines() then
+		local ok, err = xpcall(function()
+			fn(unpack(args, 1, args.n))
+		end, debug.traceback)
+		if not ok then
+			log_error(name .. " failed: " .. tostring(err))
+			return false, tostring(err)
+		end
+		return true, nil
+	end
+
+	local co
+	co = coroutine.create(function()
+		local ok, err = xpcall(function()
+			fn(unpack(args, 1, args.n))
+		end, debug.traceback)
+		if not ok then
+			log_error(name .. " failed: " .. tostring(err))
+		end
+		pm_tasks[co] = nil
+	end)
+	pm_tasks[co] = name
+	local started_ok, start_err = pcall(millennium.start_coroutine, co)
+	if not started_ok then
+		pm_tasks[co] = nil
+		log_error("Failed to start coroutine " .. name .. ": " .. tostring(start_err))
+		return false, tostring(start_err)
+	end
+	return true, nil
+end
+
+local pm_timer_expirations = nil
+local function pm_timer_set_ms(spec, ms)
+	spec.tv_sec = math.floor(ms / 1000)
+	spec.tv_nsec = math.floor(ms % 1000) * 1000000
+end
+
+local function pm_timer_create(first_ms, interval_ms)
+	local fd = ffi.C.timerfd_create(PM_CLOCK_BOOTTIME, PM_TFD_NONBLOCK + PM_TFD_CLOEXEC)
+	if fd < 0 then
+		error("timerfd_create failed")
+	end
+	local spec = ffi.new("plm_itimerspec")
+	pm_timer_set_ms(spec.it_value, math.max(1, first_ms))
+	pm_timer_set_ms(spec.it_interval, interval_ms)
+	if ffi.C.timerfd_settime(fd, 0, spec, nil) ~= 0 then
+		ffi.C.close(fd)
+		error("timerfd_settime failed")
+	end
+	return fd
+end
+
+local function pm_wait_timer(fd)
+	if not pm_timer_expirations then
+		pm_timer_expirations = ffi.new("uint64_t[1]")
+	end
+	millennium.yield_readable(fd)
+	ffi.C.read(fd, pm_timer_expirations, 8)
+end
+
+local function pm_sleep(ms)
+	if not pm_in_coroutine() then
+		return
+	end
+	local fd = pm_timer_create(ms, 0)
+	local ok, err = pcall(pm_wait_timer, fd)
+	ffi.C.close(fd)
+	if not ok then
+		error(err, 0)
+	end
+end
+
+local function pm_run(command)
+	if not pm_in_coroutine() then
+		local out, code = utils.exec(command .. " 2>&1")
+		return tonumber(code) or -1, tostring(out or "")
+	end
+
+	local pipe = ffi.C.popen("{ " .. command .. "; } </dev/null 2>&1; echo " .. PM_EXIT_MARKER .. "$?", "r")
+	if pipe == nil then
+		return -1, "could not start command"
+	end
+	local fd = ffi.C.fileno(pipe)
+	local buffer = ffi.new("char[4096]")
+	local output = ""
+	local code = nil
+	local ok, loop_err = pcall(function()
+		while not code do
+			millennium.yield_readable(fd)
+			local count = tonumber(ffi.C.read(fd, buffer, 4096))
+			if count == nil or count == 0 then
+				break
+			elseif count < 0 then
+				local errno = ffi.errno()
+				if errno ~= PM_EINTR and errno ~= PM_EAGAIN then
+					break
+				end
+			else
+				output = output .. ffi.string(buffer, count)
+				code = output:match(PM_EXIT_MARKER .. "(%d+)\n$")
+			end
+		end
+	end)
+	ffi.C.pclose(pipe)
+	if not ok then
+		error(loop_err, 0)
+	end
+	return tonumber(code) or -1, (output:gsub(PM_EXIT_MARKER .. "%d*\n?$", ""))
+end
+
+local function pm_remove_tree(path)
+	if not path or path == "" or not fs.exists(path) then
+		return true, nil
+	end
+	if pm_in_coroutine() then
+		local code, out = pm_run("rm -rf " .. shell_quote(path))
+		if code ~= 0 or fs.exists(path) then
+			return false, tostring(out ~= "" and out or "Failed to remove directory tree")
+		end
+		return true, nil
+	end
+	return remove_tree(path)
+end
+
+local function pm_download(url, dest_path, on_progress, is_cancelled)
+	if is_cancelled and is_cancelled() then
+		return nil, "cancelled"
+	end
+
+	local curl = pm_in_coroutine() and pm_load_curl() or nil
+	if curl then
+		local file = ffi.C.fopen(dest_path, "wb")
+		if file == nil then
+			return nil, "cannot write " .. dest_path
+		end
+
+		local easy = curl.curl_easy_init()
+		local multi = curl.curl_multi_init()
+		if easy == nil or multi == nil then
+			if easy ~= nil then curl.curl_easy_cleanup(easy) end
+			if multi ~= nil then curl.curl_multi_cleanup(multi) end
+			ffi.C.fclose(file)
+			return nil, "failed to initialize libcurl"
+		end
+
+		local err_buf = ffi.new("char[256]")
+		local function as_long(v)
+			return ffi.cast("long", v)
+		end
+
+		curl.curl_easy_setopt(easy, PM_CURLOPT_URL, url)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_WRITEDATA, ffi.cast("void *", file))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_ERRORBUFFER, err_buf)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_USERAGENT, PM_USER_AGENT)
+		curl.curl_easy_setopt(easy, PM_CURLOPT_FOLLOWLOCATION, as_long(1))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_MAXREDIRS, as_long(10))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_FAILONERROR, as_long(1))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_NOSIGNAL, as_long(1))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_BUFFERSIZE, as_long(PM_BUFFER_SIZE))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_CONNECTTIMEOUT, as_long(30))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_LOW_SPEED_LIMIT, as_long(1024))
+		curl.curl_easy_setopt(easy, PM_CURLOPT_LOW_SPEED_TIME, as_long(60))
+		if os.getenv("PLM_TEST_ALLOW_LOCAL_URLS") ~= "1" then
+			if curl.curl_easy_setopt(easy, PM_CURLOPT_PROTOCOLS_STR, "https") ~= 0 then
+				curl.curl_easy_setopt(easy, PM_CURLOPT_PROTOCOLS, as_long(PM_CURLPROTO_HTTPS))
+			end
+			if curl.curl_easy_setopt(easy, PM_CURLOPT_REDIR_PROTOCOLS_STR, "https") ~= 0 then
+				curl.curl_easy_setopt(easy, PM_CURLOPT_REDIR_PROTOCOLS, as_long(PM_CURLPROTO_HTTPS))
+			end
+		end
+		curl.curl_multi_add_handle(multi, easy)
+
+		local running = ffi.new("int[1]")
+		local ready = ffi.new("int[1]")
+		local queued = ffi.new("int[1]")
+		local received = ffi.new("int64_t[1]")
+		local expected = ffi.new("int64_t[1]")
+		local ticker_ok, ticker = pcall(pm_timer_create, PM_TICK_MS, PM_TICK_MS)
+		if not ticker_ok then
+			curl.curl_multi_remove_handle(multi, easy)
+			curl.curl_easy_cleanup(easy)
+			curl.curl_multi_cleanup(multi)
+			ffi.C.fclose(file)
+			return nil, "failed to create download timer: " .. tostring(ticker)
+		end
+
+		local function perform()
+			local deadline = pm_time_ms() + PM_DRAIN_MS
+			while true do
+				local status = curl.curl_multi_perform(multi, running)
+				local remaining = math.min(PM_DRAIN_MS, deadline - pm_time_ms())
+				if status == 0 and running[0] ~= 0 and remaining > 0 then
+					status = curl.curl_multi_wait(multi, nil, 0, remaining, ready)
+				end
+				if status ~= 0 then
+					return ffi.string(curl.curl_multi_strerror(status))
+				end
+				if running[0] == 0 or remaining <= 0 then
+					return nil
+				end
+			end
+		end
+
+		local function transfer()
+			while true do
+				local perf_err = perform()
+				if perf_err then
+					return perf_err
+				end
+				if on_progress then
+					curl.curl_easy_getinfo(easy, PM_CURLINFO_SIZE_DOWNLOAD_T, received)
+					curl.curl_easy_getinfo(easy, PM_CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, expected)
+					on_progress(tonumber(received[0]) or 0, tonumber(expected[0]) or -1)
+				end
+				if running[0] == 0 then
+					local msg = curl.curl_multi_info_read(multi, queued)
+					local code = -1
+					if msg ~= nil and msg.msg == PM_CURLMSG_DONE then
+						code = msg.data.result
+					end
+					if code == 0 then
+						return nil
+					end
+					if err_buf[0] ~= 0 then
+						return ffi.string(err_buf)
+					end
+					return ffi.string(curl.curl_easy_strerror(code))
+				end
+				if is_cancelled and is_cancelled() then
+					return "cancelled"
+				end
+				pm_wait_timer(ticker)
+			end
+		end
+
+		local ok, result = pcall(transfer)
+		ffi.C.close(ticker)
+		curl.curl_multi_remove_handle(multi, easy)
+		curl.curl_easy_cleanup(easy)
+		curl.curl_multi_cleanup(multi)
+		local close_rc = ffi.C.fclose(file)
+		if not ok then
+			error(result, 0)
+		end
+		if result then
+			return nil, result
+		end
+		if close_rc ~= 0 then
+			return nil, "Failed to flush downloaded file (disk full?)"
+		end
+		return true, nil
+	end
+
+	local dl, dl_err = http.download(url, dest_path, {
+		timeout = 300,
+		follow_redirects = true,
+		verify_ssl = true,
+		user_agent = PM_USER_AGENT,
+	})
+	if is_cancelled and is_cancelled() then
+		pcall(fs.remove, dest_path)
+		return nil, "cancelled"
+	end
+	if not dl or not dl.success or (dl.status and dl.status >= 400) then
+		return nil, tostring(dl_err or ("HTTP " .. tostring(dl and dl.status or "unknown")))
+	end
+	if on_progress and dl.bytes_written then
+		on_progress(tonumber(dl.bytes_written) or 0, tonumber(dl.bytes_written) or -1)
+	end
+	return true, nil
+end
+
+local function pm_fetch(url, is_cancelled)
+	if is_cancelled and is_cancelled() then
+		return nil, "cancelled"
+	end
+	if pm_in_coroutine() and pm_load_curl() then
+		local tmp = os.tmpname()
+		local call_ok, ok, err = pcall(pm_download, url, tmp, nil, is_cancelled)
+		local body = nil
+		if call_ok and ok then
+			body = read_file_bytes(tmp)
+		end
+		pcall(fs.remove, tmp)
+		if not call_ok then
+			return nil, tostring(ok)
+		end
+		if not ok then
+			return nil, err
+		end
+		if body == nil then
+			return nil, "could not read response"
+		end
+		return body, nil
+	end
+
+	local resp, err = http.get(url, {
+		timeout = 20,
+		follow_redirects = true,
+		verify_ssl = true,
+		user_agent = PM_USER_AGENT,
+		headers = {
+			Accept = "application/vnd.github+json",
+		},
+	})
+	if not resp then
+		return nil, tostring(err or "network error")
+	end
+	if resp.status ~= 200 or type(resp.body) ~= "string" then
+		return nil, "HTTP " .. tostring(resp.status)
+	end
+	return resp.body, nil
+end
+
+local function pm_default_settings()
+	return {
+		autoUpdateGeLatest = true,
+		autoUpdateSalkimLatest = true,
+		geArch = "auto",
+		salkimVariant = "x86_64_v3",
+	}
+end
+
+local function pm_settings_path()
+	local dir, err = get_config_dir()
+	if not dir then
+		return nil, err
+	end
+	return dir .. "/proton-manager.json", nil
+end
+
+local function pm_load_settings()
+	local defaults = pm_default_settings()
+	local path = pm_settings_path()
+	if not path or not fs.exists(path) then
+		return defaults
+	end
+	local raw = read_file_bytes(path)
+	if not raw or raw == "" then
+		return defaults
+	end
+	local ok, decoded = pcall(json.decode, raw)
+	if not ok or type(decoded) ~= "table" then
+		return defaults
+	end
+	if type(decoded.autoUpdateGeLatest) == "boolean" then
+		defaults.autoUpdateGeLatest = decoded.autoUpdateGeLatest
+	end
+	if type(decoded.autoUpdateSalkimLatest) == "boolean" then
+		defaults.autoUpdateSalkimLatest = decoded.autoUpdateSalkimLatest
+	end
+	if type(decoded.geArch) == "string" and PM_GE_ARCHES[decoded.geArch] then
+		defaults.geArch = decoded.geArch
+	end
+	if type(decoded.salkimVariant) == "string" and PM_SALKIM_VARIANTS[decoded.salkimVariant] then
+		defaults.salkimVariant = decoded.salkimVariant
+	end
+	return defaults
+end
+
+local function pm_get_settings()
+	if not pm_settings then
+		pm_settings = pm_load_settings()
+	end
+	return pm_settings
+end
+
+local function pm_save_settings(settings)
+	local path, err = pm_settings_path()
+	if not path then
+		return false, err or "Config path unavailable"
+	end
+	return atomic_write_file(path, json.encode(settings))
+end
+
+local function pm_effective_variant(family)
+	local cfg = pm_get_settings()
+	if family == "ge" then
+		if cfg.geArch == "auto" or not PM_GE_CONCRETE_ARCHES[cfg.geArch] then
+			return PM_DETECTED_ARCH
+		end
+		return cfg.geArch
+	end
+	if PM_SALKIM_VARIANTS[cfg.salkimVariant] then
+		return cfg.salkimVariant
+	end
+	return "x86_64_v3"
+end
+
+local function pm_auto_update_enabled(family)
+	local cfg = pm_get_settings()
+	if family == "ge" then
+		return cfg.autoUpdateGeLatest == true
+	end
+	return cfg.autoUpdateSalkimLatest == true
+end
+
+local function pm_steam_dir()
+	local from_mil = nil
+	if type(millennium.steam_path) == "function" then
+		local ok, val = pcall(millennium.steam_path)
+		if ok and type(val) == "string" and val ~= "" then
+			from_mil = strip_trailing_slashes(val)
+		end
+	end
+	if from_mil and from_mil ~= "" then
+		return canonical_path(from_mil)
+	end
+	local home = get_home_dir() or ""
+	local candidates = {
+		home .. "/.local/share/Steam",
+		home .. "/.steam/steam",
+		home .. "/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+	}
+	for _, base in ipairs(candidates) do
+		if base ~= "" and fs.is_directory(base) then
+			return canonical_path(base)
+		end
+	end
+	return home .. "/.local/share/Steam"
+end
+
+local function pm_compat_dir()
+	return pm_steam_dir() .. "/compatibilitytools.d"
+end
+
+local function pm_classify_dir_name(name)
+	if type(name) ~= "string" or name == "" or name:sub(1, 1) == "." then
+		return nil
+	end
+	if name:find("/", 1, true) or name:find("..", 1, true) then
+		return nil
+	end
+	if name == PM_FAMILIES.ge.latest_name
+		or name == PM_FAMILIES.ge.previous_name
+		or name:find("GE%-Proton")
+		or name:find("Proton%-GE")
+		or name:find("%-GE%-")
+	then
+		return "ge"
+	end
+	local low = name:lower()
+	if name == PM_FAMILIES.salkim.latest_name
+		or name == PM_FAMILIES.salkim.previous_name
+		or low:find("wineland", 1, true)
+		or low:find("salkim", 1, true)
+	then
+		return "salkim"
+	end
+	return nil
+end
+
+local function pm_role_for_name(family, name)
+	local cfg = PM_FAMILIES[family]
+	if not cfg then
+		return "versioned"
+	end
+	if name == cfg.latest_name then
+		return "latest"
+	elseif name == cfg.previous_name then
+		return "previous"
+	end
+	return "versioned"
+end
+
+local function pm_vdf_tool_name(vdf)
+	return vdf and vdf:match('"compat_tools"%s*{%s*"([^"]+)"')
+end
+
+local function pm_guess_variant(family, name)
+	if family == "salkim" then
+		if name:find("x86_64[_%-]v3") then
+			return "x86_64_v3"
+		elseif name:find("x86_64[_%-]wow64") then
+			return "x86_64_wow64"
+		end
+		return "x86_64"
+	end
+	return name:find("aarch64", 1, true) and "aarch64" or "x86_64"
+end
+
+local function pm_guess_tag(family, name)
+	local role = pm_role_for_name(family, name)
+	if role ~= "versioned" then
+		return nil
+	end
+	if family == "ge" then
+		return (name:gsub("^Proton%-", ""):gsub("%-x86_64$", ""):gsub("%-aarch64$", ""))
+	end
+	local t = name:gsub("^[Pp]roton%-", "")
+	t = t:gsub("%-x86_64[_%-]v3$", "")
+	t = t:gsub("%-x86_64[_%-]wow64$", "")
+	t = t:gsub("%-x86_64$", "")
+	t = t:gsub("%-aarch64$", "")
+	return t
+end
+
+local function pm_read_marker(dir_path)
+	local raw = read_file_bytes(dir_path .. "/" .. PM_MARKER_FILE)
+	if not raw or raw == "" then
+		return nil
+	end
+	local ok, decoded = pcall(json.decode, raw)
+	if ok and type(decoded) == "table" then
+		return decoded
+	end
+	return nil
+end
+
+local function pm_write_marker(dir_path, family, tag, variant, role)
+	return atomic_write_file(dir_path .. "/" .. PM_MARKER_FILE, json.encode({
+		family = family,
+		tag = tostring(tag or ""),
+		variant = tostring(variant or ""),
+		role = role,
+	}))
+end
+
+local function pm_entry_name(entry)
+	return entry.name or tostring(entry.path or ""):match("([^/]+)$") or ""
+end
+
+local function pm_list_tools()
+	local tools = {}
+	local dir = pm_compat_dir()
+	local entries = fs.list(dir)
+	if type(entries) ~= "table" then
+		return tools
+	end
+	for _, entry in ipairs(entries) do
+		local ename = pm_entry_name(entry)
+		local epath = entry.path or (dir .. "/" .. ename)
+		local is_dir = entry.is_directory
+		if is_dir == nil then
+			is_dir = fs.is_directory(epath)
+		end
+		if is_dir then
+			local family = pm_classify_dir_name(ename)
+			if family then
+				local vdf = read_file_bytes(epath .. "/compatibilitytool.vdf")
+				if vdf then
+					local marker = pm_read_marker(epath)
+					local role = pm_role_for_name(family, ename)
+					local tag = nil
+					if marker and type(marker.tag) == "string" and marker.tag ~= "" then
+						tag = marker.tag
+					else
+						tag = pm_guess_tag(family, ename)
+					end
+					local variant = nil
+					if marker and type(marker.variant) == "string" and marker.variant ~= "" then
+						variant = marker.variant
+					else
+						variant = pm_guess_variant(family, ename)
+					end
+					table.insert(tools, {
+						name = ename,
+						toolName = pm_vdf_tool_name(vdf) or ename,
+						family = family,
+						tag = tag,
+						variant = variant,
+						role = role,
+					})
+				end
+			end
+		end
+	end
+	return tools
+end
+
+local function pm_find_tool(name)
+	for _, tool in ipairs(pm_list_tools()) do
+		if tool.name == name then
+			return tool
+		end
+	end
+	return nil
+end
+
+local function pm_last_find(text, needle)
+	local found, pos = nil, 1
+	while true do
+		local at = text:find(needle, pos, true)
+		if not at then
+			return found
+		end
+		found, pos = at, at + 1
+	end
+end
+
+local function pm_current_compat_session(logs_dir)
+	local marker = "Client version:"
+	local current = read_file_bytes(logs_dir .. "/compat_log.txt") or ""
+	local start = pm_last_find(current, marker)
+	if start then
+		return current:sub(start)
+	end
+	local previous = read_file_bytes(logs_dir .. "/compat_log.previous.txt") or ""
+	start = pm_last_find(previous, marker)
+	return start and (previous:sub(start) .. current) or nil
+end
+
+local function pm_registered_managed_tools()
+	local logs_dir = pm_steam_dir() .. "/logs"
+	local log_path = logs_dir .. "/compat_log.txt"
+	local compat_canon = canonical_path(pm_compat_dir())
+	local size = (type(fs.file_size) == "function" and fs.file_size(log_path)) or ""
+	local mtime = (type(fs.last_write_time) == "function" and fs.last_write_time(log_path)) or ""
+	local stamp = tostring(size) .. ":" .. tostring(mtime)
+
+	if pm_registered_cache.dir == compat_canon
+		and pm_registered_cache.stamp == stamp
+		and stamp ~= ":"
+		and pm_registered_cache.checked
+	then
+		return pm_registered_cache.names
+	end
+
+	local session = pm_current_compat_session(logs_dir)
+	if not session then
+		pm_registered_cache.dir = compat_canon
+		pm_registered_cache.stamp = stamp
+		pm_registered_cache.names = nil
+		pm_registered_cache.checked = (stamp ~= ":")
+		return nil
+	end
+
+	local names = {}
+	local pending_folder = nil
+	local pending_dirname = nil
+	local lines_since = 0
+	for line in (session .. "\n"):gmatch("(.-)\n") do
+		local clean = line:gsub("\r$", "")
+		local folder, dirname = clean:match("Processing local tool list at ([^/\r\n]*.*)/([^/\r\n]+)/compatibilitytool%.vdf%.%.%.")
+		if folder and dirname then
+			pending_folder = folder
+			pending_dirname = dirname
+			lines_since = 0
+		elseif pending_folder then
+			lines_since = lines_since + 1
+			local tool_name = clean:match("Registering tool ([^\r\n]*), AppID 0")
+			if tool_name then
+				if canonical_path(pending_folder) == compat_canon and pm_classify_dir_name(pending_dirname) ~= nil then
+					names[tool_name] = true
+				end
+				pending_folder = nil
+				pending_dirname = nil
+				lines_since = 0
+			elseif lines_since > 3 then
+				pending_folder = nil
+				pending_dirname = nil
+				lines_since = 0
+			end
+		end
+	end
+
+	pm_registered_cache.dir = compat_canon
+	pm_registered_cache.stamp = stamp
+	pm_registered_cache.names = names
+	pm_registered_cache.checked = true
+	return names
+end
+
+local function pm_restart_required(tools)
+	local names = pm_registered_managed_tools()
+	if not names then
+		return pm_session_mutated
+	end
+	local present = {}
+	for _, tool in ipairs(tools) do
+		present[tool.toolName] = true
+		if not names[tool.toolName] then
+			return true
+		end
+	end
+	for name in pairs(names) do
+		if not present[name] then
+			return true
+		end
+	end
+	return false
+end
+
+local function pm_in_use(name)
+	local proc_dir = os.getenv("PLM_TEST_PROC_DIR") or "/proc"
+	local ok, entries = pcall(fs.list, proc_dir)
+	if not ok or type(entries) ~= "table" then
+		return true
+	end
+	local needle = "/compatibilitytools.d/" .. name .. "/"
+	for _, entry in ipairs(entries) do
+		local ename = pm_entry_name(entry)
+		if ename:match("^%d+$") then
+			local cmdline = read_file_bytes(proc_dir .. "/" .. ename .. "/cmdline")
+			if cmdline and cmdline:find(needle, 1, true) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function pm_brief(output)
+	local s = trim_str(output)
+	if #s > 300 then
+		return s:sub(1, 300) .. "..."
+	end
+	return s
+end
+
+local function pm_clear_work(path)
+	pm_remove_tree(path)
+	remove_dir_if_empty(pm_compat_dir() .. "/" .. PM_WORK_DIR)
+end
+
+local function pm_clean_work_dir()
+	local work_root = pm_compat_dir() .. "/" .. PM_WORK_DIR
+	if fs.exists(work_root) then
+		pm_remove_tree(work_root)
+	end
+end
+
+local function pm_allow_download_url(family, url)
+	if type(url) ~= "string" or url == "" then
+		return false
+	end
+	if url:find("..", 1, true) or url:find("[%s%c]") then
+		return false
+	end
+	local cfg = PM_FAMILIES[family]
+	if cfg and url:sub(1, #cfg.download_prefix) == cfg.download_prefix then
+		return true
+	end
+	if os.getenv("PLM_TEST_ALLOW_LOCAL_URLS") == "1" then
+		if url:sub(1, 7) == "file://"
+			or url:sub(1, 17) == "http://127.0.0.1:"
+			or url:sub(1, 17) == "http://localhost:"
+		then
+			return true
+		end
+	end
+	return false
+end
+
+local function pm_parse_ge_variant(name)
+	return name:find("aarch64", 1, true) and "aarch64" or "x86_64"
+end
+
+local function pm_parse_salkim_variant(name)
+	if name:find("x86_64[_%-]v3%.tar%.[gx]z$") then
+		return "x86_64_v3"
+	end
+	if name:find("x86_64[_%-]wow64%.tar%.[gx]z$") then
+		return "x86_64_wow64"
+	end
+	if name:find("x86_64%.tar%.[gx]z$") then
+		return "x86_64"
+	end
+	local low = name:lower()
+	if not low:find("aarch64", 1, true)
+		and not low:find("arm64", 1, true)
+		and not low:find("v3", 1, true)
+		and not low:find("wow64", 1, true)
+	then
+		return "x86_64"
+	end
+	return nil
+end
+
+local function pm_parse_release_builds(family, assets)
+	local builds = {}
+	local names = {}
+	for _, asset in ipairs(assets) do
+		local name = asset.name
+		if type(name) == "string" and name:find("%.tar%.[gx]z$") then
+			local variant = (family == "ge") and pm_parse_ge_variant(name) or pm_parse_salkim_variant(name)
+			if variant then
+				local prefer = (not builds[variant]) or name:find(variant, 1, true) ~= nil
+				if family == "salkim" and variant == "x86_64" and builds[variant] then
+					prefer = name:find("x86_64%.tar%.[gx]z$") ~= nil
+				end
+				if prefer then
+					builds[variant] = {
+						url = tostring(asset.browser_download_url or ""),
+						size = tonumber(asset.size) or 0,
+					}
+					names[variant] = name
+				end
+			end
+		end
+	end
+	for variant, build in pairs(builds) do
+		local checksum_name = names[variant]:gsub("%.tar%.[gx]z$", "") .. ".sha512sum"
+		for _, asset in ipairs(assets) do
+			if asset.name == checksum_name then
+				build.checksum_url = tostring(asset.browser_download_url or "")
+			end
+		end
+	end
+	return builds
+end
+
+local function pm_parse_release(family, raw)
+	if type(raw) ~= "table" or raw.draft == true or type(raw.tag_name) ~= "string" then
+		return nil
+	end
+	return {
+		tag = raw.tag_name,
+		published_at = type(raw.published_at) == "string" and raw.published_at or "",
+		prerelease = raw.prerelease == true,
+		builds = pm_parse_release_builds(family, type(raw.assets) == "table" and raw.assets or {}),
+	}
+end
+
+local function pm_describe_http_err(err)
+	local s = tostring(err or "unknown error")
+	if s:find("403", 1, true) or s:find("429", 1, true) then
+		return "GitHub API rate limit reached, try again later"
+	end
+	return "Could not reach GitHub: " .. s
+end
+
+local function pm_fetch_releases(family, max_pages, per_page)
+	local cfg = PM_FAMILIES[family]
+	local api_override = os.getenv(cfg.api_env)
+	local base_url = (api_override and api_override ~= "") and api_override or cfg.api_url
+	local sep = base_url:find("?", 1, true) and "&" or "?"
+	local releases = {}
+
+	for page = 1, max_pages do
+		local url = string.format("%s%sper_page=%d&page=%d", base_url, sep, per_page, page)
+		local body, err = pm_fetch(url)
+		if not body then
+			return nil, pm_describe_http_err(err), false
+		end
+		local ok, list = pcall(json.decode, body)
+		if not ok or type(list) ~= "table" then
+			return nil, "Unexpected response from GitHub", false
+		end
+		for _, raw in ipairs(list) do
+			local rel = pm_parse_release(family, raw)
+			if rel then
+				table.insert(releases, rel)
+			end
+		end
+		if #list < per_page then
+			return releases, nil, true
+		end
+	end
+	return releases, nil, false
+end
+
+local function pm_newest_release(family, list, variant)
+	local items = list or pm_releases[family].list
+	local target_variant = variant or pm_effective_variant(family)
+	if family == "ge" then
+		for _, rel in ipairs(items) do
+			if not rel.prerelease and rel.builds[target_variant] and rel.tag:match("^GE%-Proton%d+%-%d+$") then
+				return rel
+			end
+		end
+		return nil
+	end
+
+	local function is_rc(tag)
+		local low = tostring(tag or ""):lower()
+		return low:find("%drc", 1) ~= nil or low:find("%-rc", 1) ~= nil
+	end
+
+	local fallback = nil
+	for _, rel in ipairs(items) do
+		if not rel.prerelease and rel.builds[target_variant] and not is_rc(rel.tag) then
+			if rel.tag:match("^wineland%-") then
+				return rel
+			end
+			if not fallback then
+				fallback = rel
+			end
+		end
+	end
+	return fallback
+end
+
+local function pm_load_releases(family, complete, counted)
+	local state = pm_releases[family]
+	if not state then
+		return nil, "Unknown family"
+	end
+	local cfg = PM_FAMILIES[family]
+	if not counted then
+		state.fetching = state.fetching + 1
+	end
+	local max_pages = complete and cfg.full_max_pages or 1
+	local per_page = complete and cfg.full_per_page or 10
+	local ok, list, err, is_complete = pcall(pm_fetch_releases, family, max_pages, per_page)
+	state.fetching = math.max(0, state.fetching - 1)
+	if not ok then
+		list, err = nil, tostring(list)
+	end
+	if not list then
+		state.error = tostring(err or "Failed to load releases")
+		logger:warn("Fetching " .. family .. " releases failed: " .. state.error)
+		return nil, state.error
+	end
+	state.error = nil
+	if complete then
+		state.complete = true
+	else
+		local fetched = {}
+		for _, rel in ipairs(list) do
+			fetched[rel.tag] = true
+		end
+		for _, rel in ipairs(state.list) do
+			if not fetched[rel.tag] then
+				table.insert(list, rel)
+			end
+		end
+	end
+	state.list = list
+	state.fetched_at = os.time()
+	state.revision = state.revision + 1
+	return pm_newest_release(family), nil
+end
+
+local function pm_find_release(family, tag)
+	local state = pm_releases[family]
+	if not state then
+		return nil
+	end
+	for _, rel in ipairs(state.list) do
+		if rel.tag == tag then
+			return rel
+		end
+	end
+	return nil
+end
+
+local function pm_rename_tool(dir_path, new_name)
+	local vdf_path = dir_path .. "/compatibilitytool.vdf"
+	local vdf = read_file_bytes(vdf_path)
+	if not vdf or not pm_vdf_tool_name(vdf) then
+		return false, "compatibilitytool.vdf has an unexpected format"
+	end
+	local safe_name = new_name:gsub("%%", "%%%%")
+	local updated_vdf, key_count = vdf:gsub('("compat_tools"%s*{%s*)"[^"]+"', '%1"' .. safe_name .. '"', 1)
+	if key_count == 0 then
+		return false, "compatibilitytool.vdf has an unexpected format"
+	end
+	updated_vdf = updated_vdf:gsub('("display_name"%s*)"[^"]*"', '%1"' .. safe_name .. '"', 1)
+	local wrote_vdf, vdf_err = atomic_write_file(vdf_path, updated_vdf)
+	if not wrote_vdf then
+		return false, tostring(vdf_err or "Failed to write compatibilitytool.vdf")
+	end
+
+	local ver_path = dir_path .. "/version"
+	local version = read_file_bytes(ver_path)
+	if not version then
+		return false, "the build has no version file"
+	end
+	local ts = version:match("^(%d+)%s")
+	local next_ver = (ts and (ts .. " ") or "") .. new_name .. "\n"
+	local wrote_ver, ver_err = atomic_write_file(ver_path, next_ver)
+	if not wrote_ver then
+		return false, tostring(ver_err or "Failed to write version file")
+	end
+	return true, nil
+end
+
+local function pm_restore_file(path, content)
+	if content == nil then
+		pcall(fs.remove, path)
+	else
+		atomic_write_file(path, content)
+	end
+end
+
+local function pm_is_valid_sha512(value)
+	return type(value) == "string" and #value == 128 and value:match("^[0-9a-fA-F]+$") ~= nil
+end
+
+local function pm_install_build(family, build, job, as_latest)
+	local fam = PM_FAMILIES[family]
+	if not fam then
+		return nil, "Unknown Proton family: " .. tostring(family)
+	end
+	if not pm_allow_download_url(family, build.url) then
+		return nil, "Refusing unexpected download URL: " .. tostring(build.url)
+	end
+	if build.checksum_url and not pm_allow_download_url(family, build.checksum_url) then
+		return nil, "Refusing unexpected checksum URL: " .. tostring(build.checksum_url)
+	end
+
+	local dir = pm_compat_dir()
+	if not fs.exists(dir) then
+		local created, create_err = fs.create_directories(dir)
+		if (not created and create_err) or not fs.exists(dir) then
+			return nil, "Cannot create " .. dir .. ": " .. tostring(create_err)
+		end
+	end
+
+	local work = dir .. "/" .. PM_WORK_DIR .. "/job-" .. next_tmp_suffix()
+	local function fail(msg)
+		local has_backup = fs.is_directory(work .. "/staged_prev")
+			or fs.is_directory(work .. "/old_prev")
+			or fs.is_directory(work .. "/previous")
+		if has_backup then
+			local w_entries = fs.list(work) or {}
+			for _, ent in ipairs(w_entries) do
+				local ename = pm_entry_name(ent)
+				local epath = ent.path or (work .. "/" .. ename)
+				if ename:match("^archive") or ename == "unpacked" then
+					pm_remove_tree(epath)
+				end
+			end
+			logger:warn("Rollback left backup directories preserved in " .. work)
+		else
+			pm_clear_work(work)
+		end
+		return nil, msg
+	end
+
+	remove_tree(work)
+	local created, create_err = fs.create_directories(work)
+	if (not created and create_err) or not fs.exists(work) then
+		return nil, "Cannot create " .. work .. ": " .. tostring(create_err)
+	end
+
+	local function is_symlink_path(p)
+		return type(fs.is_symlink) == "function" and fs.is_symlink(p)
+	end
+
+	if as_latest then
+		if is_symlink_path(dir .. "/" .. fam.latest_name) then
+			return fail("Refusing to modify symlink: " .. fam.latest_name)
+		end
+		if is_symlink_path(dir .. "/" .. fam.previous_name) then
+			return fail("Refusing to modify symlink: " .. fam.previous_name)
+		end
+		if pm_in_use(fam.latest_name) then
+			return fail(fam.latest_name .. " is in use by a running game, close it and try again")
+		end
+		if fs.is_directory(dir .. "/" .. fam.latest_name) and fs.is_directory(dir .. "/" .. fam.previous_name) then
+			if pm_in_use(fam.previous_name) then
+				return fail(fam.previous_name .. " is in use by a running game, close it and try again")
+			end
+		end
+	end
+
+	if type(fs.space_info) == "function" and build.size and build.size > 0 then
+		local space = fs.space_info(dir)
+		local needed = build.size * PM_SPACE_FACTOR
+		if space and space.available and space.available < needed then
+			return fail(string.format("Not enough free disk space: %.1f GB needed, %.1f GB available", needed / 1e9, space.available / 1e9))
+		end
+	end
+
+	job.stage = "download"
+	job.total = build.size or 0
+	local ext = build.url:match("%.tar%.[gx]z$") or ".tar.gz"
+	local archive = work .. "/archive" .. ext
+	local downloaded, dl_err = pm_download(build.url, archive, function(received, expected)
+		job.downloaded = received
+		if (not build.size or build.size <= 0) and expected and expected > 0 then
+			job.total = expected
+		end
+	end, function()
+		return job.cancel
+	end)
+	if not downloaded then
+		return fail(dl_err == "cancelled" and "Cancelled" or ("Download failed: " .. tostring(dl_err)))
+	end
+	if build.size and build.size > 0 and type(fs.file_size) == "function" then
+		local actual_size = fs.file_size(archive)
+		if actual_size ~= nil and actual_size ~= build.size then
+			return fail("Download incomplete, please try again")
+		end
+	end
+
+	if build.checksum_url then
+		job.stage = "verify"
+		local checksum, cs_err = pm_fetch(build.checksum_url, function()
+			return job.cancel
+		end)
+		if not checksum then
+			return fail(cs_err == "cancelled" and "Cancelled" or ("Could not download checksum: " .. tostring(cs_err)))
+		end
+		local expected = checksum:match("^%s*([0-9a-fA-F]+)")
+		if not pm_is_valid_sha512(expected) then
+			return fail("Invalid SHA-512 checksum file")
+		end
+		local code, output = pm_run("sha512sum " .. shell_quote(archive))
+		if code ~= 0 then
+			return fail("SHA-512 verification failed: " .. pm_brief(output))
+		end
+		local actual = output:match("^([0-9a-fA-F]+)")
+		if not pm_is_valid_sha512(actual) or actual:lower() ~= expected:lower() then
+			return fail("SHA-512 checksum mismatch, the download is corrupt")
+		end
+	end
+
+	if job.cancel then
+		return fail("Cancelled")
+	end
+
+	job.stage = "extract"
+	local unpacked = work .. "/unpacked"
+	local ucreated, uerr = fs.create_directories(unpacked)
+	if (not ucreated and uerr) or not fs.exists(unpacked) then
+		return fail("Failed to create extract directory: " .. tostring(uerr))
+	end
+	local tar_code, tar_out = pm_run("tar -xf " .. shell_quote(archive) .. " -C " .. shell_quote(unpacked))
+	if tar_code ~= 0 then
+		return fail("Extraction failed: " .. pm_brief(tar_out))
+	end
+
+	local entries = fs.list(unpacked) or {}
+	if #entries ~= 1 then
+		return fail("The archive does not contain a single compatibility tool directory")
+	end
+	local root_entry = entries[1]
+	local root_name = pm_entry_name(root_entry)
+	local root_path = root_entry.path or (unpacked .. "/" .. root_name)
+	local root_is_dir = root_entry.is_directory
+	if root_is_dir == nil then
+		root_is_dir = fs.is_directory(root_path)
+	end
+	if not root_is_dir or not fs.is_file(root_path .. "/compatibilitytool.vdf") then
+		return fail("The archive does not contain a compatibility tool")
+	end
+	if pm_classify_dir_name(root_name) ~= family then
+		return fail("Unexpected build name for " .. family .. ": " .. tostring(root_name))
+	end
+
+	if job.cancel then
+		return fail("Cancelled")
+	end
+
+	if not as_latest then
+		if pm_role_for_name(family, root_name) ~= "versioned" then
+			return fail("Refusing to overwrite managed slot with versioned archive: " .. tostring(root_name))
+		end
+		local marked, mark_err = pm_write_marker(root_path, family, build.tag, build.variant, "versioned")
+		if not marked then
+			return fail("Could not write build metadata: " .. tostring(mark_err))
+		end
+
+		job.stage = "install"
+		local target = dir .. "/" .. root_name
+		if is_symlink_path(target) then
+			return fail("Refusing to modify symlink: " .. root_name)
+		end
+		local backup = work .. "/previous"
+		local replacing = fs.exists(target)
+		if replacing then
+			if pm_in_use(root_name) then
+				return fail(root_name .. " is in use by a running game, close it and try again")
+			end
+			local moved, move_err = rename_file(target, backup)
+			if not moved then
+				return fail("Could not replace " .. root_name .. ": " .. tostring(move_err))
+			end
+		end
+		local placed, place_err = rename_file(root_path, target)
+		if not placed then
+			if fs.exists(backup) then
+				rename_file(backup, target)
+			end
+			return fail("Could not install " .. root_name .. ": " .. tostring(place_err))
+		end
+		pm_clear_work(work)
+		if not replacing then
+			pm_session_mutated = true
+		end
+		return { name = root_name, replaced = replacing, rotatedPrevious = false }, nil
+	end
+
+	local latest_name = fam.latest_name
+	local previous_name = fam.previous_name
+	local renamed, rename_err = pm_rename_tool(root_path, latest_name)
+	if not renamed then
+		return fail("Could not prepare " .. latest_name .. ": " .. tostring(rename_err))
+	end
+	local marked, mark_err = pm_write_marker(root_path, family, build.tag, build.variant, "latest")
+	if not marked then
+		return fail("Could not write build metadata: " .. tostring(mark_err))
+	end
+
+	job.stage = "install"
+	local target_latest = dir .. "/" .. latest_name
+	local target_prev = dir .. "/" .. previous_name
+
+	if is_symlink_path(target_latest) then
+		return fail("Refusing to modify symlink: " .. latest_name)
+	end
+	if is_symlink_path(target_prev) then
+		return fail("Refusing to modify symlink: " .. previous_name)
+	end
+	if pm_in_use(latest_name) then
+		return fail(latest_name .. " is in use by a running game, close it and try again")
+	end
+
+	if not fs.exists(target_latest) then
+		local placed, place_err = rename_file(root_path, target_latest)
+		if not placed then
+			return fail("Could not install " .. latest_name .. ": " .. tostring(place_err))
+		end
+		pm_clear_work(work)
+		pm_session_mutated = true
+		return { name = latest_name, replaced = false, rotatedPrevious = false }, nil
+	end
+
+	local had_prev = fs.exists(target_prev)
+	if had_prev and pm_in_use(previous_name) then
+		return fail(previous_name .. " is in use by a running game, close it and try again")
+	end
+
+	local orig_vdf = read_file_bytes(target_latest .. "/compatibilitytool.vdf")
+	local orig_ver = read_file_bytes(target_latest .. "/version")
+	local orig_marker = read_file_bytes(target_latest .. "/" .. PM_MARKER_FILE)
+	local prev_meta = pm_read_marker(target_latest)
+	local prev_tag = (prev_meta and type(prev_meta.tag) == "string") and prev_meta.tag or ""
+	local prev_variant = (prev_meta and type(prev_meta.variant) == "string" and prev_meta.variant ~= "")
+		and prev_meta.variant
+		or pm_guess_variant(family, latest_name)
+
+	local staged_prev = work .. "/staged_prev"
+	local old_prev = work .. "/old_prev"
+	local moved_latest_out, out_err = rename_file(target_latest, staged_prev)
+	if not moved_latest_out then
+		return fail("Could not rotate " .. latest_name .. ": " .. tostring(out_err))
+	end
+
+	local function rollback_rotation()
+		if fs.exists(target_prev) and not fs.exists(staged_prev) then
+			rename_file(target_prev, staged_prev)
+		end
+		if had_prev and fs.exists(old_prev) and not fs.exists(target_prev) then
+			rename_file(old_prev, target_prev)
+		end
+		if fs.exists(staged_prev) and not fs.exists(target_latest) then
+			pm_restore_file(staged_prev .. "/compatibilitytool.vdf", orig_vdf)
+			pm_restore_file(staged_prev .. "/version", orig_ver)
+			pm_restore_file(staged_prev .. "/" .. PM_MARKER_FILE, orig_marker)
+			rename_file(staged_prev, target_latest)
+		end
+	end
+
+	local prev_ok, prev_rename_err = pm_rename_tool(staged_prev, previous_name)
+	if not prev_ok then
+		rollback_rotation()
+		return fail("Could not prepare " .. previous_name .. ": " .. tostring(prev_rename_err))
+	end
+	local prev_mark_ok, prev_mark_err = pm_write_marker(staged_prev, family, prev_tag, prev_variant, "previous")
+	if not prev_mark_ok then
+		rollback_rotation()
+		return fail("Could not write metadata for " .. previous_name .. ": " .. tostring(prev_mark_err))
+	end
+
+	if had_prev then
+		local moved_old, old_err = rename_file(target_prev, old_prev)
+		if not moved_old then
+			rollback_rotation()
+			return fail("Could not replace " .. previous_name .. ": " .. tostring(old_err))
+		end
+	end
+
+	local moved_prev, moved_prev_err = rename_file(staged_prev, target_prev)
+	if not moved_prev then
+		rollback_rotation()
+		return fail("Could not rotate previous build into " .. previous_name .. ": " .. tostring(moved_prev_err))
+	end
+
+	local placed, place_err = rename_file(root_path, target_latest)
+	if not placed then
+		rollback_rotation()
+		return fail("Could not install " .. latest_name .. ": " .. tostring(place_err))
+	end
+
+	-- Discard old_prev (3rd version) and temporary archive cleanly.
+	pm_clear_work(work)
+	if not had_prev then
+		pm_session_mutated = true
+	end
+	return {
+		name = latest_name,
+		replaced = true,
+		rotatedPrevious = true,
+		createdPrevious = not had_prev,
+		previousTag = prev_tag,
+	}, nil
+end
+
+local function pm_remove_tool(name)
+	if not pm_classify_dir_name(name) then
+		return false, "Not a managed Proton build: " .. tostring(name)
+	end
+	local dir = pm_compat_dir()
+	local target = dir .. "/" .. name
+	if not fs.is_directory(target) then
+		return false, name .. " is not installed"
+	end
+	if pm_in_use(name) then
+		return false, name .. " is in use by a running game, close it and try again"
+	end
+	local work_root = dir .. "/" .. PM_WORK_DIR
+	if not fs.exists(work_root) then
+		local created, create_err = fs.create_directories(work_root)
+		if (not created and create_err) or not fs.exists(work_root) then
+			return false, "Cannot prepare removal directory: " .. tostring(create_err)
+		end
+	end
+	local trash = work_root .. "/removed-" .. name .. "-" .. next_tmp_suffix()
+	pm_remove_tree(trash)
+	local moved, move_err = rename_file(target, trash)
+	if not moved then
+		return false, "Could not remove " .. name .. ": " .. tostring(move_err)
+	end
+	pm_clear_work(trash)
+	pm_session_mutated = true
+	return true, nil
+end
+
+local function pm_pending(kind, target)
+	if pm_job and not pm_job.internal and pm_job.target == target and (kind == nil or pm_job.kind == kind) then
+		return true
+	end
+	for _, op in ipairs(pm_queue) do
+		if not op.internal and op.target == target and (kind == nil or op.kind == kind) then
+			return true
+		end
+	end
+	return false
+end
+
+local function pm_run_next()
+	if pm_unloaded or pm_job or #pm_queue == 0 then
+		return
+	end
+	local current = table.remove(pm_queue, 1)
+	pm_job = current
+	local spawned = pm_spawn(current.kind .. " " .. current.target, function()
+		local called, ok, message = pcall(current.work, current)
+		if not called then
+			ok, message = false, "Internal error: " .. tostring(ok)
+		end
+		if not ok then
+			log_error(current.target .. ": " .. tostring(message))
+		elseif message then
+			logger:info(message)
+		end
+		pm_job = nil
+		if current.after and not pm_unloaded then
+			pcall(current.after)
+		end
+		if message and not current.internal then
+			pm_last_result = {
+				id = (pm_last_result and pm_last_result.id or 0) + 1,
+				family = current.family,
+				kind = current.kind,
+				target = current.target,
+				ok = ok == true,
+				message = tostring(message),
+			}
+		end
+		pm_run_next()
+	end)
+	if not spawned then
+		pm_job = nil
+		if not current.internal then
+			pm_last_result = {
+				id = (pm_last_result and pm_last_result.id or 0) + 1,
+				family = current.family,
+				kind = current.kind,
+				target = current.target,
+				ok = false,
+				message = "Failed to schedule operation for " .. current.target,
+			}
+		end
+		pm_run_next()
+	end
+end
+
+local function pm_enqueue(kind, family, target, tag, work, internal)
+	if not internal and pm_pending(nil, target) then
+		return target .. " already has a pending operation"
+	end
+	table.insert(pm_queue, {
+		kind = kind,
+		family = family,
+		target = target,
+		tag = tag,
+		work = work,
+		internal = internal == true,
+		stage = "pending",
+		downloaded = 0,
+		total = 0,
+		cancel = false,
+	})
+	pm_run_next()
+	return nil
+end
+
+local function pm_build_of(family, release)
+	local variant = pm_effective_variant(family)
+	local b = release and release.builds and release.builds[variant]
+	if not b then
+		return nil
+	end
+	return {
+		tag = release.tag,
+		variant = variant,
+		url = b.url,
+		size = b.size,
+		checksum_url = b.checksum_url,
+	}
+end
+
+local function pm_latest_info(family, all_tools)
+	local fam = PM_FAMILIES[family]
+	local latest_tool = nil
+	local prev_tool = nil
+	for _, tool in ipairs(all_tools) do
+		if tool.family == family then
+			if tool.name == fam.latest_name then
+				latest_tool = tool
+			elseif tool.name == fam.previous_name then
+				prev_tool = tool
+			end
+		end
+	end
+	local target_variant = pm_effective_variant(family)
+	local newest = pm_newest_release(family, nil, target_variant)
+	local outdated = latest_tool ~= nil
+		and newest ~= nil
+		and (latest_tool.tag ~= newest.tag or latest_tool.variant ~= target_variant)
+	return latest_tool, prev_tool, newest, outdated
+end
+
+local function pm_install_latest_impl(family)
+	local fam = PM_FAMILIES[family]
+	if not fam then
+		return "Unknown Proton family: " .. tostring(family)
+	end
+	local newest = pm_newest_release(family)
+	if not newest then
+		return "Newest release is not known yet, refresh the list first"
+	end
+	return pm_enqueue("install", family, fam.latest_name, newest.tag, function(current)
+		local target_variant = pm_effective_variant(family)
+		local rel = pm_newest_release(family, nil, target_variant)
+		local build = rel and pm_build_of(family, rel)
+		if not build then
+			return false, "No " .. target_variant .. " build available for " .. fam.label
+		end
+		current.tag = rel.tag
+		local res, err = pm_install_build(family, build, current, true)
+		if not res then
+			return false, err
+		end
+		current.after = function()
+			if pm_effective_variant(family) ~= build.variant and pm_auto_update_enabled(family) then
+				pm_install_latest_impl(family)
+			end
+		end
+		if res.replaced then
+			if res.createdPrevious then
+				return true, res.name .. " updated to " .. rel.tag .. " (previous saved as " .. fam.previous_name .. "). Restart Steam to see " .. fam.previous_name
+			end
+			return true, res.name .. " updated to " .. rel.tag .. " (previous kept as " .. fam.previous_name .. ")"
+		end
+		return true, res.name .. " installed (" .. rel.tag .. "). Restart Steam to use it"
+	end)
+end
+
+local function pm_check_latest(family, reuse_fresh)
+	local fam = PM_FAMILIES[family]
+	if not fam then
+		return PM_CHECK_INTERVAL_MS
+	end
+	if not pm_auto_update_enabled(family) then
+		return PM_CHECK_INTERVAL_MS
+	end
+	if not pm_find_tool(fam.latest_name) then
+		return PM_CHECK_INTERVAL_MS
+	end
+	if pm_pending("remove", fam.latest_name) or pm_pending("remove", fam.previous_name) then
+		return PM_CHECK_INTERVAL_MS
+	end
+	local st = pm_releases[family]
+	local target = nil
+	if reuse_fresh and #st.list > 0 and (os.time() - st.fetched_at) < PM_RELEASES_TTL_S then
+		target = pm_newest_release(family)
+	elseif st.fetching > 0 then
+		return PM_RETRY_INTERVAL_MS
+	else
+		target = pm_load_releases(family, false, false)
+	end
+	if not target then
+		return PM_RETRY_INTERVAL_MS
+	end
+	local _, _, _, outdated = pm_latest_info(family, pm_list_tools())
+	if not outdated then
+		return PM_CHECK_INTERVAL_MS
+	end
+	if pm_in_use(fam.latest_name) or (pm_find_tool(fam.previous_name) and pm_in_use(fam.previous_name)) then
+		logger:info(fam.latest_name .. " update to " .. target.tag .. " postponed (in use)")
+		return PM_RETRY_INTERVAL_MS
+	end
+	pm_install_latest_impl(family)
+	return PM_CHECK_INTERVAL_MS
+end
+
+local function pm_auto_update_loop()
+	pm_sleep(PM_STARTUP_DELAY_MS)
+	while not pm_unloaded do
+		local next_delay = PM_CHECK_INTERVAL_MS
+		for _, family in ipairs({ "salkim", "ge" }) do
+			if pm_unloaded then
+				return
+			end
+			local ok, delay = pcall(pm_check_latest, family, false)
+			if not ok then
+				log_error("Proton update check failed (" .. family .. "): " .. tostring(delay))
+				next_delay = math.min(next_delay, PM_RETRY_INTERVAL_MS)
+			elseif type(delay) == "number" and delay < next_delay then
+				next_delay = delay
+			end
+		end
+		if pm_unloaded then
+			return
+		end
+		pm_sleep(next_delay)
+	end
+end
+
+local function pm_start()
+	if pm_started then
+		return
+	end
+	pm_unloaded = false
+	pm_started = true
+	pm_settings = pm_load_settings()
+	pm_enqueue("cleanup", "salkim", "cleanup", nil, function()
+		pm_clean_work_dir()
+		return true
+	end, true)
+	if pm_has_coroutines() then
+		pm_spawn("proton auto update", pm_auto_update_loop)
+	end
+end
+
+local function pm_public_release(family, rel)
+	local variant = pm_effective_variant(family)
+	local b = rel.builds and rel.builds[variant]
+	return {
+		tag = rel.tag,
+		publishedAt = rel.published_at,
+		size = b and b.size or 0,
+		verified = b ~= nil and b.checksum_url ~= nil and b.checksum_url ~= "",
+		prerelease = rel.prerelease == true,
+	}
+end
+
+local function pm_family_state(family, all_tools)
+	local fam = PM_FAMILIES[family]
+	local rel_state = pm_releases[family]
+	local versioned = {}
+	for _, tool in ipairs(all_tools) do
+		if tool.family == family and tool.role == "versioned" then
+			table.insert(versioned, tool)
+		end
+	end
+	local latest_tool, prev_tool, newest, outdated = pm_latest_info(family, all_tools)
+	return {
+		family = family,
+		variant = pm_effective_variant(family),
+		latestName = fam.latest_name,
+		previousName = fam.previous_name,
+		latest = newest and pm_public_release(family, newest) or nil,
+		latestInstalled = latest_tool and (latest_tool.tag or "") or nil,
+		latestInstalledVariant = latest_tool and latest_tool.variant or nil,
+		latestUpdateAvailable = outdated,
+		previousInstalled = prev_tool and (prev_tool.tag or "") or nil,
+		previousInstalledVariant = prev_tool and prev_tool.variant or nil,
+		installed = versioned,
+		releasesRevision = rel_state.revision,
+		releasesLoading = rel_state.fetching > 0,
+		releasesError = rel_state.error,
+	}
+end
+
+---@ffi
+---@return table
+function get_proton_manager_state()
+	local all_tools = pm_list_tools()
+	local waiting = {}
+	for _, op in ipairs(pm_queue) do
+		if not op.internal then
+			table.insert(waiting, {
+				kind = op.kind,
+				family = op.family,
+				target = op.target,
+				tag = op.tag,
+			})
+		end
+	end
+	return {
+		ok = true,
+		compatDir = pm_compat_dir(),
+		detectedArch = PM_DETECTED_ARCH,
+		settings = pm_get_settings(),
+		families = {
+			salkim = pm_family_state("salkim", all_tools),
+			ge = pm_family_state("ge", all_tools),
+		},
+		job = (pm_job and not pm_job.internal) and {
+			kind = pm_job.kind,
+			family = pm_job.family,
+			target = pm_job.target,
+			tag = pm_job.tag,
+			stage = pm_job.stage,
+			downloaded = pm_job.downloaded,
+			total = pm_job.total,
+		} or nil,
+		queue = waiting,
+		lastResult = pm_last_result,
+		restartRequired = pm_restart_required(all_tools),
+	}
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function get_proton_releases(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local family = tostring(req.family or "")
+	local state = pm_releases[family]
+	if not state then
+		return { ok = false, error = "Invalid Proton family: " .. family }
+	end
+	local out = {}
+	for i, rel in ipairs(state.list) do
+		out[i] = pm_public_release(family, rel)
+	end
+	return {
+		ok = true,
+		family = family,
+		revision = state.revision,
+		loading = state.fetching > 0,
+		error = state.error,
+		releases = out,
+	}
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function refresh_proton_releases(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local fam_req = tostring(req.family or "all")
+	local force = req.force == true
+	local targets = {}
+	if fam_req == "all" or fam_req == "" then
+		targets = { "salkim", "ge" }
+	elseif PM_FAMILIES[fam_req] then
+		targets = { fam_req }
+	else
+		return { ok = false, error = "Invalid Proton family: " .. fam_req }
+	end
+
+	local started = false
+	for _, family in ipairs(targets) do
+		local st = pm_releases[family]
+		local stale = (not st.complete) or ((os.time() - st.fetched_at) >= PM_RELEASES_TTL_S)
+		if st.fetching == 0 and (force or stale) then
+			st.fetching = st.fetching + 1
+			local ok_spawn, spawn_err = pm_spawn("refresh " .. family .. " releases", pm_load_releases, family, true, true)
+			if ok_spawn then
+				started = true
+			else
+				st.fetching = math.max(0, st.fetching - 1)
+				st.error = tostring(spawn_err or "Failed to start refresh")
+			end
+		end
+	end
+	return { ok = true, started = started }
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function update_proton_settings(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local current = pm_get_settings()
+	local prev_ge_var = pm_effective_variant("ge")
+	local prev_salkim_var = pm_effective_variant("salkim")
+	local next_cfg = {
+		autoUpdateGeLatest = current.autoUpdateGeLatest,
+		autoUpdateSalkimLatest = current.autoUpdateSalkimLatest,
+		geArch = current.geArch,
+		salkimVariant = current.salkimVariant,
+	}
+
+	local check_ge = false
+	local check_salkim = false
+
+	if req.autoUpdateGeLatest ~= nil then
+		if type(req.autoUpdateGeLatest) ~= "boolean" then
+			return { ok = false, error = "autoUpdateGeLatest must be a boolean" }
+		end
+		if req.autoUpdateGeLatest and not current.autoUpdateGeLatest then
+			check_ge = true
+		end
+		next_cfg.autoUpdateGeLatest = req.autoUpdateGeLatest
+	end
+	if req.autoUpdateSalkimLatest ~= nil then
+		if type(req.autoUpdateSalkimLatest) ~= "boolean" then
+			return { ok = false, error = "autoUpdateSalkimLatest must be a boolean" }
+		end
+		if req.autoUpdateSalkimLatest and not current.autoUpdateSalkimLatest then
+			check_salkim = true
+		end
+		next_cfg.autoUpdateSalkimLatest = req.autoUpdateSalkimLatest
+	end
+	if req.geArch ~= nil then
+		if type(req.geArch) ~= "string" or not PM_GE_ARCHES[req.geArch] then
+			return { ok = false, error = "Invalid geArch: " .. tostring(req.geArch) }
+		end
+		next_cfg.geArch = req.geArch
+	end
+	if req.salkimVariant ~= nil then
+		if type(req.salkimVariant) ~= "string" or not PM_SALKIM_VARIANTS[req.salkimVariant] then
+			return { ok = false, error = "Invalid salkimVariant: " .. tostring(req.salkimVariant) }
+		end
+		next_cfg.salkimVariant = req.salkimVariant
+	end
+
+	local saved, save_err = pm_save_settings(next_cfg)
+	if not saved then
+		return { ok = false, error = tostring(save_err or "Failed to save proton-manager.json") }
+	end
+	pm_settings = next_cfg
+
+	if pm_effective_variant("ge") ~= prev_ge_var then
+		pm_releases.ge.revision = pm_releases.ge.revision + 1
+		check_ge = true
+	end
+	if pm_effective_variant("salkim") ~= prev_salkim_var then
+		pm_releases.salkim.revision = pm_releases.salkim.revision + 1
+		check_salkim = true
+	end
+
+	if pm_started and pm_has_coroutines() then
+		if check_salkim then
+			pm_spawn("update check salkim", pm_check_latest, "salkim", true)
+		end
+		if check_ge then
+			pm_spawn("update check ge", pm_check_latest, "ge", true)
+		end
+	end
+
+	return { ok = true, settings = next_cfg }
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function install_proton_release(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local family = tostring(req.family or "")
+	local tag = tostring(req.tag or "")
+	local fam = PM_FAMILIES[family]
+	if not fam then
+		return { ok = false, error = "Invalid Proton family: " .. family }
+	end
+	local rel = pm_find_release(family, tag)
+	if not rel then
+		return { ok = false, error = "Unknown release: " .. tag }
+	end
+	local build = pm_build_of(family, rel)
+	if not build then
+		return { ok = false, error = tag .. " has no " .. pm_effective_variant(family) .. " build" }
+	end
+	local qerr = pm_enqueue("install", family, tag, tag, function(current)
+		local res, err = pm_install_build(family, build, current, false)
+		if not res then
+			return false, err
+		end
+		return true, res.name .. " installed" .. (res.replaced and "" or ". Restart Steam to use it")
+	end)
+	if qerr then
+		return { ok = false, error = qerr }
+	end
+	return { ok = true }
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function install_proton_latest(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local family = tostring(req.family or "")
+	local qerr = pm_install_latest_impl(family)
+	if qerr then
+		return { ok = false, error = qerr }
+	end
+	return { ok = true }
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function remove_proton_tool(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local name = tostring(req.name or "")
+	local family = pm_classify_dir_name(name)
+	if not family or not pm_find_tool(name) then
+		return { ok = false, error = name .. " is not installed" }
+	end
+	local qerr = pm_enqueue("remove", family, name, nil, function(current)
+		current.stage = "remove"
+		local ok, err = pm_remove_tool(name)
+		if not ok then
+			return false, err
+		end
+		return true, name .. " removed"
+	end)
+	if qerr then
+		return { ok = false, error = qerr }
+	end
+	return { ok = true }
+end
+
+---@ffi
+---@param payload_json string
+---@return table
+function cancel_proton_job(payload_json)
+	local req, req_err = decode_rpc_table(payload_json)
+	if not req then
+		return { ok = false, error = req_err }
+	end
+	local target = tostring(req.target or "")
+	local kind = (type(req.kind) == "string" and req.kind ~= "") and req.kind or nil
+	local only_queued = req.queued == true
+
+	if not only_queued and pm_job and not pm_job.internal and pm_job.target == target and (kind == nil or pm_job.kind == kind) then
+		pm_job.cancel = true
+		return { ok = true, cancelled = true }
+	end
+	for i, op in ipairs(pm_queue) do
+		if not op.internal and op.target == target and (kind == nil or op.kind == kind) then
+			table.remove(pm_queue, i)
+			return { ok = true, cancelled = true }
+		end
+	end
+	return { ok = true, cancelled = false }
+end
+
+pm_hooks.on_load = function()
+	if pm_ffi_ready then
+		pcall(ffi.C.signal, PM_SIGHUP, ffi.cast("plm_sighandler", 1))
+	end
+	pm_start()
+end
+
+pm_hooks.on_unload = function()
+	pm_unloaded = true
+	if pm_job then
+		pm_job.cancel = true
+	end
+	pm_queue = {}
+end
+
+pm_hooks.on_purge = function()
+	pm_settings = nil
+	local kept = {}
+	for _, op in ipairs(pm_queue) do
+		if op.internal then
+			table.insert(kept, op)
+		end
+	end
+	pm_queue = kept
+	if pm_job then
+		pm_job.cancel = true
+	else
+		pm_clean_work_dir()
+	end
+end
+
+end)()
+
 local function on_load()
 	logger:info("Proton & Gamescope Launch Manager backend loaded (Millennium " .. tostring(millennium.version()) .. ")")
 	millennium.ready()
+	pm_hooks.on_load()
 end
 
 local function on_unload()
+	pm_hooks.on_unload()
 	logger:info("Proton & Gamescope Launch Manager backend unloaded")
 end
 
@@ -2744,4 +4857,12 @@ return {
 	reconcile_anr = reconcile_anr,
 	clean_anr_cache = clean_anr_cache,
 	purge_all_data = purge_all_data,
+	get_proton_manager_state = get_proton_manager_state,
+	get_proton_releases = get_proton_releases,
+	refresh_proton_releases = refresh_proton_releases,
+	update_proton_settings = update_proton_settings,
+	install_proton_release = install_proton_release,
+	install_proton_latest = install_proton_latest,
+	remove_proton_tool = remove_proton_tool,
+	cancel_proton_job = cancel_proton_job,
 }

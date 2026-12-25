@@ -1,6 +1,6 @@
 {
   "name": "proton-launch-manager",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "private": true,
   "description": "Visual Steam Launch Options manager for Proton (Wineland/Salkim, GE-Proton, Official) and Gamescope on Linux via Millennium.",
   "scripts": {

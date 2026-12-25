@@ -5,6 +5,7 @@ import {
   loadProfilesStore,
   parseRpcPayload,
 } from './profileStorage';
+import { refreshProtonStateNow } from './protonManager';
 import { setSteamLaunchOptions } from './steamApps';
 
 interface LuaPurgeResult {
@@ -104,6 +105,7 @@ export async function purgeAllPluginData(): Promise<PluginPurgeResult> {
   }
 
   clearLocalProfilesStorage();
+  refreshProtonStateNow();
 
   return {
     ok: backendOk && failedGames.length === 0,
