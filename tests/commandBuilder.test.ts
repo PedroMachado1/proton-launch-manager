@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  detectOptiscalerQuickPreset,
+  getOptiscalerQuickPresets,
+} from '../frontend/domain/catalog';
+import {
   buildLaunchCommand,
   countActiveOptionsBySection,
   hasAnyActiveOption,
@@ -168,8 +172,8 @@ test('gera novas opções da Seção B (NVIDIA, RDNA 3, XeSS, HDR, WOW64, WINEDL
   );
 
   const counts = countActiveOptionsBySection(opts);
-  assert.equal(counts.optiscaler, 6);
-  assert.equal(counts.proton, 7);
+  assert.equal(counts.optiscaler, 0);
+  assert.equal(counts.proton, 13);
   assert.equal(counts.mods, 1);
   assert.equal(sumSectionCounts(counts), 14);
 });
@@ -337,4 +341,28 @@ test('auto-promoção para nightly, sub-opções ignoradas quando desligado e de
     merged,
     'PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG="Upscalers.Dx12Upscaler=fsr31;Upscalers.VulkanUpscaler=fsr31;Upscalers.Dx11Upscaler=fsr31;FrameGen.FGInput=Upscaler;FrameGen.FGOutput=FSRFG;Menu.ShowFps=true;Spoofing.Dxgi=true;Framerate.FramerateLimit=120" %command%',
   );
+});
+
+test('presets rápidos do OptiScaler aplicam e detectam os 5 cenários e custom', () => {
+  const presetsPt = getOptiscalerQuickPresets('pt-BR');
+  assert.deepEqual(
+    presetsPt.map((p) => p.id),
+    ['off', 'fsr-only', 'optifg-fsr', 'optifg-xefg', 'anr-dlssg'],
+  );
+
+  for (const preset of presetsPt) {
+    const opts = { ...createDefaultLaunchOptions(), ...preset.patch };
+    assert.equal(detectOptiscalerQuickPreset(opts), preset.id, `Preset mismatch: ${preset.id}`);
+  }
+
+  const customOpts = {
+    ...createDefaultLaunchOptions(),
+    protonUseOptiscaler: 'nightly' as const,
+    optiscalerUpscaler: 'xess' as const,
+    optiscalerFgInput: 'Upscaler' as const,
+    optiscalerFgOutput: 'FSRFG' as const,
+    optiscalerFgEnabled: true,
+    optiscalerHudFix: false,
+  };
+  assert.equal(detectOptiscalerQuickPreset(customOpts), 'custom');
 });

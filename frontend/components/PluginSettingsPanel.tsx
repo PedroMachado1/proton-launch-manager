@@ -2,6 +2,8 @@ import {
   DialogButton,
   DialogButtonPrimary,
   DialogControlsSection,
+  Dropdown,
+  Field,
   Focusable,
   Spinner,
 } from '@steambrew/client';
@@ -12,6 +14,7 @@ import { countActiveDescriptors } from '../domain/optionList';
 import { getGlobalBoundAppIds, normalizeLanguage } from '../domain/profiles';
 import { createDefaultProfilesStore, type ProfilesStore, type UiLanguage } from '../domain/types';
 import { syncGlobalBoundApps } from '../services/globalSync';
+import { purgeAllPluginData, type PluginPurgeResult } from '../services/pluginCleanup';
 import {
   getCachedStore,
   getCurrentLanguage,
@@ -22,12 +25,16 @@ import {
   setUiLanguage,
   subscribeProfilesStore,
 } from '../services/profileStorage';
-import { GlobeIcon, RefreshIcon, SlidersIcon } from './Icons';
 import { SIDEBAR_STYLES } from './styles';
 
 export interface PluginSettingsPanelProps {
   onOpenGlobalEditor: () => void;
 }
+
+const LANGUAGE_OPTIONS = [
+  { data: 'en' as UiLanguage, label: 'English (EN)' },
+  { data: 'pt-BR' as UiLanguage, label: 'Português (PT-BR)' },
+];
 
 export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelProps) {
   const [store, setStore] = useState<ProfilesStore>(() => getCachedStore() ?? createDefaultProfilesStore());
@@ -36,6 +43,9 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
   const [syncMessage, setSyncMessage] = useState<string>('');
   const [syncError, setSyncError] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [purgeConfirm, setPurgeConfirm] = useState<boolean>(false);
+  const [purging, setPurging] = useState<boolean>(false);
+  const [purgeResult, setPurgeResult] = useState<PluginPurgeResult | null>(null);
 
   useEffect(() => {
     loadProfilesStore().then((loaded) => {
@@ -50,7 +60,9 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
     });
   }, []);
 
-  const strings = getUiStrings(language).settingsPanel;
+  const ui = getUiStrings(language);
+  const strings = ui.settingsPanel;
+  const cleanup = ui.cleanup;
   const totalGlobalActive = countActiveDescriptors(store.global, '', '', true);
   const globalApps = getGlobalBoundAppIds(store);
   const customAppsCount = Object.values(store.apps).filter((a) => a.mode === 'custom').length;
@@ -72,18 +84,14 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
       const res = await syncGlobalBoundApps(latest);
       if (res.failedIds.length > 0) {
         setSyncError(true);
-        setSyncMessage(
-          getUiStrings(language).modal.banners.syncPartialFail(res.appliedCount, res.failedIds),
-        );
+        setSyncMessage(ui.modal.banners.syncPartialFail(res.appliedCount, res.failedIds));
       } else if (res.anrFailedCount > 0) {
         setSyncError(true);
         setSyncMessage(
-          `${strings.syncDone(res.appliedCount)} ${getUiStrings(language).modal.anr.syncWarning(res.anrFailedCount)}`,
+          `${strings.syncDone(res.appliedCount)} ${ui.modal.anr.syncWarning(res.anrFailedCount)}`,
         );
       } else {
-        setSyncMessage(
-          res.total === 0 ? strings.syncNone : strings.syncDone(res.appliedCount),
-        );
+        setSyncMessage(res.total === 0 ? strings.syncNone : strings.syncDone(res.appliedCount));
       }
     } catch (err) {
       setSyncError(true);
@@ -93,110 +101,168 @@ export function PluginSettingsPanel({ onOpenGlobalEditor }: PluginSettingsPanelP
     }
   };
 
+  const handlePurgeAll = async () => {
+    setPurging(true);
+    setPurgeResult(null);
+    setSyncMessage('');
+    try {
+      const res = await purgeAllPluginData();
+      setPurgeResult(res);
+      setPurgeConfirm(false);
+    } finally {
+      setPurging(false);
+    }
+  };
+
   return (
     <DialogControlsSection className="plm-side">
       <style>{SIDEBAR_STYLES}</style>
 
-      <Focusable className="plm-side-card" flow-children="column">
-        <div className="plm-side-head">
-          <span className="plm-side-title-group">
-            <SlidersIcon className="plm-side-title-icon" />
+      <Field
+        label={
+          <span className="plm-side-head">
             <span>{strings.globalProfileTitle}</span>
+            <span className="plm-side-pill">{strings.activeOptionsCount(totalGlobalActive)}</span>
           </span>
-          <span className="plm-side-pill">{strings.activeOptionsCount(totalGlobalActive)}</span>
-        </div>
-
-        <span className={`plm-side-code ${globalPreview ? '' : 'plm-side-code--muted'}`.trim()}>
-          {globalPreview || strings.noGlobalOptions}
-        </span>
-
-        <DialogButtonPrimary
-          className="plm-side-btn plm-side-btn--primary"
-          onClick={onOpenGlobalEditor}
-        >
+        }
+        description={
+          <span className={`plm-side-code ${globalPreview ? '' : 'plm-side-code--muted'}`.trim()}>
+            {globalPreview || strings.noGlobalOptions}
+          </span>
+        }
+        childrenLayout="below"
+        childrenContainerWidth="max"
+        bottomSeparator="standard"
+      >
+        <DialogButtonPrimary onClick={onOpenGlobalEditor}>
           {strings.openGlobalEditor}
         </DialogButtonPrimary>
-      </Focusable>
+      </Field>
 
-      <Focusable className="plm-side-card" flow-children="column">
-        <div className="plm-side-head">
-          <span className="plm-side-title-group">
-            <span>{strings.managedGamesTitle}</span>
-          </span>
-        </div>
-
-        <div className="plm-side-stats">
-          <div className="plm-side-stat">
-            <span className="plm-side-stat-val">{globalApps.length}</span>
-            <span className="plm-side-stat-lbl">{strings.statGlobal}</span>
-          </div>
-          <div className="plm-side-stat">
-            <span className="plm-side-stat-val">{customAppsCount}</span>
-            <span className="plm-side-stat-lbl">{strings.statCustom}</span>
-          </div>
-          <div className="plm-side-stat">
-            <span className="plm-side-stat-val">{disabledAppsCount}</span>
-            <span className="plm-side-stat-lbl">{strings.statDisabled}</span>
-          </div>
-        </div>
-
-        <div className="plm-side-actions">
-          <DialogButton className="plm-side-btn" disabled={syncing} onClick={handleSyncAll}>
-            <span className="plm-side-btn-content">
-              {syncing ? (
+      <Field
+        label={strings.managedGamesTitle}
+        description={`${strings.statGlobal}: ${globalApps.length} · ${strings.statCustom}: ${customAppsCount} · ${strings.statDisabled}: ${disabledAppsCount}`}
+        childrenLayout="below"
+        childrenContainerWidth="max"
+        bottomSeparator="standard"
+      >
+        <Focusable className="plm-side-actions" flow-children="column">
+          <DialogButton disabled={syncing || purging} onClick={handleSyncAll}>
+            {syncing ? (
+              <span className="plm-side-btn-content">
                 <Spinner className="plm-spinner" />
-              ) : (
-                <RefreshIcon className="plm-side-btn-icon" />
-              )}
-              <span>{syncing ? strings.syncing : strings.syncGlobalGames}</span>
-            </span>
+                {strings.syncing}
+              </span>
+            ) : (
+              strings.syncGlobalGames
+            )}
           </DialogButton>
           {syncMessage && (
             <p className={`plm-side-msg ${syncError ? 'plm-side-msg--error' : ''}`.trim()}>
               {syncMessage}
             </p>
           )}
-        </div>
-      </Focusable>
+        </Focusable>
+      </Field>
 
-      <Focusable className="plm-side-card" flow-children="column">
-        <div className="plm-side-lang-row">
-          <span className="plm-side-title-group">
-            <GlobeIcon className="plm-side-title-icon" />
-            <span>{strings.languageLabel}</span>
-          </span>
-          <div className="plm-side-seg" role="group" aria-label={strings.languageLabel}>
-            <button
-              type="button"
-              className="plm-side-seg-btn"
-              data-active={language === 'en' ? 'true' : 'false'}
-              onClick={() => handleLanguageChange('en')}
-            >
-              EN
-            </button>
-            <button
-              type="button"
-              className="plm-side-seg-btn"
-              data-active={language === 'pt-BR' ? 'true' : 'false'}
-              onClick={() => handleLanguageChange('pt-BR')}
-            >
-              PT
-            </button>
-          </div>
-        </div>
+      <Field
+        label={strings.languageLabel}
+        childrenLayout="inline"
+        childrenContainerWidth="fixed"
+        bottomSeparator="standard"
+      >
+        <Dropdown
+          rgOptions={LANGUAGE_OPTIONS}
+          selectedOption={language}
+          onChange={(opt) => handleLanguageChange(opt.data as UiLanguage)}
+        />
+      </Field>
 
-        <div className="plm-side-divider" />
-
-        <div className="plm-side-head">
-          <span className="plm-side-title-group">
+      <Field
+        label={
+          <span className="plm-side-head">
             <span>{strings.profilesFileTitle}</span>
+            <span className={`plm-side-pill ${fallbackActive ? 'plm-side-pill--warn' : 'plm-side-pill--ok'}`}>
+              {fallbackActive ? strings.localCacheBadge : strings.luaOkBadge}
+            </span>
           </span>
-          <span className={`plm-side-pill ${fallbackActive ? 'plm-side-pill--warn' : 'plm-side-pill--ok'}`}>
-            {fallbackActive ? strings.localCacheBadge : strings.luaOkBadge}
-          </span>
-        </div>
-        <span className="plm-side-code plm-side-code--muted">{storagePath}</span>
-      </Focusable>
+        }
+        description={<span className="plm-side-code plm-side-code--muted">{storagePath}</span>}
+        bottomSeparator="standard"
+      />
+
+      <Field
+        label={cleanup.tabTitle}
+        description={cleanup.subtitle}
+        childrenLayout="below"
+        childrenContainerWidth="max"
+        bottomSeparator="none"
+      >
+        <Focusable className="plm-side-actions" flow-children="column">
+          {!purgeConfirm ? (
+            <button
+              type="button"
+              className="plm-side-danger-btn"
+              disabled={purging || syncing}
+              onClick={() => {
+                setPurgeResult(null);
+                setPurgeConfirm(true);
+              }}
+            >
+              {cleanup.startBtn}
+            </button>
+          ) : (
+            <div className="plm-side-confirm">
+              <p className="plm-side-confirm-text">{cleanup.confirmTitle}</p>
+              <div className="plm-side-confirm-row">
+                <button
+                  type="button"
+                  className="plm-side-danger-btn plm-side-danger-btn--solid"
+                  disabled={purging}
+                  onClick={handlePurgeAll}
+                >
+                  {purging ? cleanup.runningBtn : cleanup.confirmBtn}
+                </button>
+                <button
+                  type="button"
+                  className="plm-side-cancel-btn"
+                  disabled={purging}
+                  onClick={() => setPurgeConfirm(false)}
+                >
+                  {cleanup.cancelBtn}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {purgeResult && (
+            <>
+              <p className={`plm-side-msg ${purgeResult.ok ? '' : 'plm-side-msg--error'}`.trim()}>
+                {cleanup.doneSummary(
+                  purgeResult.clearedSteamGames,
+                  purgeResult.clearedFaugusGames,
+                  purgeResult.removedAnrApps,
+                )}
+              </p>
+              {!purgeResult.ok && (
+                <p className="plm-side-msg plm-side-msg--error">
+                  {cleanup.partialError(
+                    [
+                      purgeResult.backendError,
+                      purgeResult.failedGames.length > 0
+                        ? `AppIDs: ${purgeResult.failedGames.join(', ')}`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  )}
+                </p>
+              )}
+              <p className="plm-side-msg plm-side-msg--muted">{cleanup.uninstallNextStep}</p>
+            </>
+          )}
+        </Focusable>
+      </Field>
     </DialogControlsSection>
   );
 }

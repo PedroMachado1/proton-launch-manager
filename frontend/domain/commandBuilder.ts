@@ -433,6 +433,8 @@ export function countActiveOptionsBySection(
   options: LaunchOptionsConfig,
 ): Record<OptionSectionId, number> {
   let salkim = 0;
+  if (options.protonUpscalerUpgrade) salkim++;
+  if (options.protonUpscalerInfo) salkim++;
   if (options.protonRadv) salkim++;
   if (options.protonHudLevel) {
     salkim++;
@@ -466,18 +468,16 @@ export function countActiveOptionsBySection(
     if (sanitizeSingleLine(options.optiscalerExtraConfig)) optiscaler++;
   }
   if (options.protonUseAnrFg) optiscaler++;
-  if (options.protonUpscalerUpgrade) optiscaler++;
-  if (options.protonUpscalerInfo) optiscaler++;
-  if (options.protonFsr4Rdna3Upgrade) optiscaler++;
-  else if (options.protonFsr4Upgrade) optiscaler++;
-  if (options.protonMlfgUpgrade) optiscaler++;
-  if (options.protonXessUpgrade) optiscaler++;
-  if (options.protonEnableNvapi) optiscaler++;
-  if (options.protonDlssUpgrade) optiscaler++;
-  if (options.protonEnableNgxUpdater) optiscaler++;
-  if (options.protonDlssIndicator) optiscaler++;
 
   let proton = 0;
+  if (options.protonFsr4Rdna3Upgrade) proton++;
+  else if (options.protonFsr4Upgrade) proton++;
+  if (options.protonMlfgUpgrade) proton++;
+  if (options.protonXessUpgrade) proton++;
+  if (options.protonEnableNvapi) proton++;
+  if (options.protonDlssUpgrade) proton++;
+  if (options.protonEnableNgxUpdater) proton++;
+  if (options.protonDlssIndicator) proton++;
   if (options.protonHideNvidiaGpu) proton++;
   if (options.enableWayland && !options.disableWayland) proton++;
   if (options.enableHdr) proton++;

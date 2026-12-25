@@ -9,7 +9,7 @@ import {
 import { detectResolutionPreset } from '../domain/commandParser';
 import { getUiStrings } from '../domain/i18n';
 import type { UiLanguage } from '../domain/types';
-import { ChevronDownIcon } from './Icons';
+import { HelpCircleIcon, WarningIcon } from './Icons';
 
 export interface BaseOptionRowProps {
   title: string;
@@ -48,43 +48,6 @@ function OptionRowShell({
   const m = ui.modal;
   const helpEntry = getOptionHelp(lang)[helpKey];
 
-  const metaItems: ReactNode[] = [];
-  if (active) {
-    metaItems.push(
-      <span key="active" className="plm-row-active-tag">
-        {m.rowActive}
-      </span>,
-    );
-  }
-  if (sectionLabel) {
-    metaItems.push(
-      <span key="section" className="plm-row-section-tag">
-        {sectionLabel}
-      </span>,
-    );
-  }
-  if (flagHint) {
-    metaItems.push(
-      <span key="flag" className={`plm-row-flag ${active ? 'plm-row-flag--active' : ''}`.trim()}>
-        {flagHint}
-      </span>,
-    );
-  }
-  if (lockedByGamescope) {
-    metaItems.push(
-      <span key="locked" className="plm-row-locked-tag">
-        {m.rowRequiresGamescope}
-      </span>,
-    );
-  }
-  if (lockedByOptiscaler) {
-    metaItems.push(
-      <span key="locked-opti" className="plm-row-locked-tag">
-        {m.rowRequiresOptiscaler}
-      </span>,
-    );
-  }
-
   return (
     <div
       className={`plm-row ${sub ? 'plm-row--sub' : ''}`.trim()}
@@ -93,30 +56,44 @@ function OptionRowShell({
     >
       <div className="plm-row-main">
         <div className="plm-row-text">
-          <div className="plm-row-title-line">
-            <span className="plm-row-title">{title}</span>
-            {helpEntry.warning && <span className="plm-row-warn-tag">{m.rowWarningBadge}</span>}
-          </div>
+          <button
+            type="button"
+            className="plm-row-title-btn"
+            onClick={() => setDetailsOpen((prev) => !prev)}
+          >
+            {title}
+          </button>
 
-          <div className="plm-row-meta">{metaItems}</div>
+          <button
+            type="button"
+            className="plm-row-info-btn"
+            title={ui.help.buttonTitle}
+            aria-label={`${m.rowInfoAria}: ${title}`}
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((prev) => !prev)}
+          >
+            <HelpCircleIcon />
+          </button>
 
-          <div className="plm-row-desc-wrap">
-            <p
-              className={`plm-row-desc ${detailsOpen ? 'plm-row-desc--expanded' : ''}`.trim()}
-              onClick={() => setDetailsOpen((prev) => !prev)}
-            >
-              {helpEntry.whatItDoes}
-            </p>
-            <button
-              type="button"
-              className="plm-row-details-toggle"
-              aria-expanded={detailsOpen}
-              onClick={() => setDetailsOpen((prev) => !prev)}
-            >
-              <span>{detailsOpen ? m.rowLessDetails : m.rowMoreDetails}</span>
-              <ChevronDownIcon className="plm-row-details-chevron" />
-            </button>
-          </div>
+          {helpEntry.warning && (
+            <span className="plm-row-warn-dot" title={helpEntry.warning} aria-hidden="true">
+              <WarningIcon />
+            </span>
+          )}
+
+          {sectionLabel && <span className="plm-row-inline-tag">{sectionLabel}</span>}
+
+          {lockedByGamescope && (
+            <span className="plm-row-inline-tag plm-row-inline-tag--warn">
+              {m.rowRequiresGamescope}
+            </span>
+          )}
+
+          {lockedByOptiscaler && (
+            <span className="plm-row-inline-tag plm-row-inline-tag--warn">
+              {m.rowRequiresOptiscaler}
+            </span>
+          )}
         </div>
 
         {control && <div className="plm-row-control">{control}</div>}
@@ -126,6 +103,10 @@ function OptionRowShell({
 
       {detailsOpen && (
         <div className="plm-row-details">
+          {(flagHint || helpEntry.flag) && (
+            <div className="plm-row-details-flag">{helpEntry.flag || flagHint}</div>
+          )}
+          <div>{helpEntry.whatItDoes}</div>
           <div>
             <strong>{ui.help.whenToUseLabel} </strong>
             {helpEntry.whenToUse}

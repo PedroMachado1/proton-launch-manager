@@ -274,3 +274,18 @@ export async function refreshProfilesFilePath(): Promise<string> {
   }
   return cachedPath;
 }
+
+export function clearLocalProfilesStorage(): void {
+  const ls = getSafeLocalStorage();
+  if (ls) {
+    try {
+      ls.removeItem(LOCAL_STORAGE_KEY);
+      ls.removeItem(LANGUAGE_STORAGE_KEY);
+    } catch {
+      // Ignore storage access errors during cleanup.
+    }
+  }
+  cachedStore = createDefaultProfilesStore();
+  loadedOnce = false;
+  notifyListeners();
+}

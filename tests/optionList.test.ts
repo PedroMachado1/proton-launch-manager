@@ -84,25 +84,25 @@ test('filtragem por categoria retorna os subconjuntos exatos esperados', () => {
     }).map((item) => item.descriptor.key);
 
   const salkim = byCategory('salkim');
-  assert.equal(salkim.length, 8);
+  assert.equal(salkim.length, 10);
+  assert.ok(salkim.includes('protonUpscalerUpgrade'));
+  assert.ok(salkim.includes('protonUpscalerInfo'));
   assert.ok(salkim.includes('protonRadv'));
   assert.ok(salkim.includes('protonHudHide'));
   assert.ok(salkim.includes('protonHudGraphs'));
   assert.ok(salkim.includes('disablePipewire'));
 
-  // Sem OptiScaler ativo: 12 itens visíveis em optiscaler
+  // Sem OptiScaler ativo: apenas 2 itens visíveis em optiscaler (OptiScaler + ANR FG)
   const optiOff = byCategory('optiscaler');
-  assert.equal(optiOff.length, 12);
+  assert.equal(optiOff.length, 2);
   assert.ok(optiOff.includes('protonUseOptiscaler'));
   assert.ok(optiOff.includes('protonUseAnrFg'));
-  assert.ok(optiOff.includes('protonUpscalerUpgrade'));
-  assert.ok(optiOff.includes('protonFsr4Upgrade'));
 
-  // Com OptiScaler nightly + OptiFG (Upscaler): todos os 21 itens visíveis
+  // Com OptiScaler nightly + OptiFG (Upscaler): todos os 11 itens visíveis
   options.protonUseOptiscaler = 'nightly';
   options.optiscalerFgInput = 'Upscaler';
   const optiOn = byCategory('optiscaler');
-  assert.equal(optiOn.length, 21);
+  assert.equal(optiOn.length, 11);
   assert.ok(optiOn.includes('optiscalerUpscaler'));
   assert.ok(optiOn.includes('optiscalerFgInput'));
   assert.ok(optiOn.includes('optiscalerFgOutput'));
@@ -114,7 +114,9 @@ test('filtragem por categoria retorna os subconjuntos exatos esperados', () => {
   assert.ok(optiOn.includes('optiscalerExtraConfig'));
 
   const proton = byCategory('proton');
-  assert.equal(proton.length, 13);
+  assert.equal(proton.length, 21);
+  assert.ok(proton.includes('protonFsr4Upgrade'));
+  assert.ok(proton.includes('protonDlssUpgrade'));
   assert.ok(proton.includes('protonHideNvidiaGpu'));
   assert.ok(proton.includes('protonLog'));
 
@@ -383,9 +385,9 @@ test('countActiveBySection calcula contagens por seção compatíveis com countA
 
   const appCounts = countActiveBySection(options, '-dx11', 'FOO=1', false);
   assert.deepEqual(appCounts, {
-    salkim: 2,
-    optiscaler: 2,
-    proton: 0,
+    salkim: 3,
+    optiscaler: 0,
+    proton: 1,
     performance: 2,
     gamescope: 3,
     mods: 1,
@@ -396,9 +398,9 @@ test('countActiveBySection calcula contagens por seção compatíveis com countA
 
   const globalCounts = countActiveBySection(options, '-dx11', 'FOO=1', true);
   assert.deepEqual(globalCounts, {
-    salkim: 2,
-    optiscaler: 2,
-    proton: 0,
+    salkim: 3,
+    optiscaler: 0,
+    proton: 1,
     performance: 2,
     gamescope: 3,
     mods: 1,

@@ -117,6 +117,18 @@ function richDesc(
 
 export const OPTION_DESCRIPTORS: readonly OptionDescriptor[] = [
   // Proton Wineland (Salkim)
+  simpleDesc(
+    'protonUpscalerUpgrade',
+    'salkim',
+    'PROTON_UPSCALER_UPGRADE=1',
+    (c) => c.options.protonUpscalerUpgrade,
+  ),
+  simpleDesc(
+    'protonUpscalerInfo',
+    'salkim',
+    'PROTON_UPSCALER_INFO=1',
+    (c) => c.options.protonUpscalerInfo,
+  ),
   simpleDesc('protonRadv', 'salkim', 'PROTON_RADV=1', (c) => c.options.protonRadv),
   richDesc('protonHudLevel', 'salkim', (c) => c.options.protonHudLevel !== ''),
   simpleDesc(
@@ -138,7 +150,7 @@ export const OPTION_DESCRIPTORS: readonly OptionDescriptor[] = [
   simpleDesc('disableWayland', 'salkim', 'PROTON_ENABLE_WAYLAND=0', (c) => c.options.disableWayland),
   simpleDesc('disablePipewire', 'salkim', 'PROTON_USE_PIPEWIRE=0', (c) => c.options.disablePipewire),
 
-  // OptiScaler, FrameGen & Upscaling
+  // OptiScaler & FrameGen
   richDesc(
     'protonUseOptiscaler',
     'optiscaler',
@@ -215,68 +227,56 @@ export const OPTION_DESCRIPTORS: readonly OptionDescriptor[] = [
     'PROTON_OPTISCALER_CONFIG=... (Apex Neural Rendering FG)',
     (c) => c.options.protonUseAnrFg,
   ),
-  simpleDesc(
-    'protonUpscalerUpgrade',
-    'optiscaler',
-    'PROTON_UPSCALER_UPGRADE=1',
-    (c) => c.options.protonUpscalerUpgrade,
-  ),
-  simpleDesc(
-    'protonUpscalerInfo',
-    'optiscaler',
-    'PROTON_UPSCALER_INFO=1',
-    (c) => c.options.protonUpscalerInfo,
-  ),
+
+  // Official Proton / GE-Proton & Compatibility
   simpleDesc(
     'protonFsr4Upgrade',
-    'optiscaler',
+    'proton',
     'PROTON_FSR4_UPGRADE=1',
     (c) => c.options.protonFsr4Upgrade && !c.options.protonFsr4Rdna3Upgrade,
   ),
   simpleDesc(
     'protonFsr4Rdna3Upgrade',
-    'optiscaler',
+    'proton',
     'PROTON_FSR4_RDNA3_UPGRADE=1',
     (c) => c.options.protonFsr4Rdna3Upgrade,
   ),
   simpleDesc(
     'protonMlfgUpgrade',
-    'optiscaler',
+    'proton',
     'PROTON_MLFG_UPGRADE=1',
     (c) => c.options.protonMlfgUpgrade,
   ),
   simpleDesc(
     'protonXessUpgrade',
-    'optiscaler',
+    'proton',
     'PROTON_XESS_UPGRADE=1',
     (c) => c.options.protonXessUpgrade,
   ),
   simpleDesc(
     'protonEnableNvapi',
-    'optiscaler',
+    'proton',
     'PROTON_ENABLE_NVAPI=1',
     (c) => c.options.protonEnableNvapi,
   ),
   simpleDesc(
     'protonDlssUpgrade',
-    'optiscaler',
+    'proton',
     'PROTON_DLSS_UPGRADE=1',
     (c) => c.options.protonDlssUpgrade,
   ),
   simpleDesc(
     'protonEnableNgxUpdater',
-    'optiscaler',
+    'proton',
     'PROTON_ENABLE_NGX_UPDATER=1',
     (c) => c.options.protonEnableNgxUpdater,
   ),
   simpleDesc(
     'protonDlssIndicator',
-    'optiscaler',
+    'proton',
     'PROTON_DLSS_INDICATOR=1',
     (c) => c.options.protonDlssIndicator,
   ),
-
-  // Official Proton / GE-Proton & Compatibility
   simpleDesc('protonHideNvidiaGpu', 'proton', 'PROTON_HIDE_NVIDIA_GPU=1', (c) => c.options.protonHideNvidiaGpu),
   simpleDesc(
     'enableWayland',

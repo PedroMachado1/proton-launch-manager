@@ -50,9 +50,15 @@ export interface UiStrings {
     rowActive: string;
     rowRequiresGamescope: string;
     rowRequiresOptiscaler: string;
+    rowInfoAria: string;
     rowMoreDetails: string;
     rowLessDetails: string;
     rowWarningBadge: string;
+    optiscalerPresets: {
+      title: string;
+      subtitle: string;
+      customHint: string;
+    };
     emptySearchTitle: (query: string) => string;
     emptyActiveTitle: string;
     clearFiltersBtn: string;
@@ -226,6 +232,21 @@ export interface UiStrings {
   plugin: {
     globalWindowTitle: string;
   };
+  cleanup: {
+    tabTitle: string;
+    title: string;
+    subtitle: string;
+    whatWillBeRemovedTitle: string;
+    items: string[];
+    startBtn: string;
+    confirmTitle: string;
+    confirmBtn: string;
+    cancelBtn: string;
+    runningBtn: string;
+    doneSummary: (steamCount: number, faugusCount: number, anrCount: number) => string;
+    partialError: (msg: string) => string;
+    uninstallNextStep: string;
+  };
 }
 
 const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
@@ -281,9 +302,15 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       rowActive: 'Active',
       rowRequiresGamescope: 'Requires Gamescope',
       rowRequiresOptiscaler: 'Requires OptiScaler',
+      rowInfoAria: 'Show option details',
       rowMoreDetails: 'Details',
       rowLessDetails: 'Hide details',
       rowWarningBadge: 'Warning',
+      optiscalerPresets: {
+        title: 'Quick presets',
+        subtitle: 'One-click setup for common OptiScaler and Frame Generation scenarios.',
+        customHint: 'Custom configuration — adjust the controls below as needed.',
+      },
       emptySearchTitle: (query) => `No options match "${query}".`,
       emptyActiveTitle: 'No options are currently active.',
       clearFiltersBtn: 'Show all options',
@@ -523,6 +550,27 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
     plugin: {
       globalWindowTitle: 'Proton & Gamescope Launch Manager — Global Profile',
     },
+    cleanup: {
+      tabTitle: 'Full Removal',
+      title: 'Full Removal (Clean Uninstall)',
+      subtitle: 'Removes everything the plugin configured or downloaded before disabling or uninstalling it.',
+      whatWillBeRemovedTitle: 'What will be removed:',
+      items: [
+        'Plugin-managed Launch Options in Steam (preserving per-game extra arguments).',
+        'Managed launch_arguments in Faugus Launcher (keeping game_arguments and Steam shortcuts intact).',
+        'ANR FG add-on files from game prefixes and the shared ANR cache (~/.cache/proton-launch-manager/anr).',
+        'Saved profiles.json and local browser cache.',
+      ],
+      startBtn: 'Remove all plugin data',
+      confirmTitle: 'Are you sure? This action cannot be undone.',
+      confirmBtn: 'Yes, remove everything',
+      cancelBtn: 'Cancel',
+      runningBtn: 'Removing...',
+      doneSummary: (steamCount, faugusCount, anrCount) =>
+        `Cleanup finished: ${steamCount} Steam game(s), ${faugusCount} Faugus game(s), and ${anrCount} ANR prefix(es) cleaned.`,
+      partialError: (msg) => `Finished with warnings: ${msg}`,
+      uninstallNextStep: 'You can now safely disable or remove the plugin in Millennium -> Plugins.',
+    },
   },
   'pt-BR': {
     help: {
@@ -576,9 +624,15 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       rowActive: 'Ativa',
       rowRequiresGamescope: 'Requer Gamescope',
       rowRequiresOptiscaler: 'Requer OptiScaler',
+      rowInfoAria: 'Ver detalhes da opção',
       rowMoreDetails: 'Detalhes',
       rowLessDetails: 'Ocultar detalhes',
       rowWarningBadge: 'Aviso',
+      optiscalerPresets: {
+        title: 'Pré-configurações rápidas',
+        subtitle: 'Configure OptiScaler e Frame Generation em um clique para os cenários mais comuns.',
+        customHint: 'Configuração personalizada — ajuste os controles abaixo como preferir.',
+      },
       emptySearchTitle: (query) => `Nenhuma opção encontrada para "${query}".`,
       emptyActiveTitle: 'Nenhuma opção está ativa no momento.',
       clearFiltersBtn: 'Mostrar todas as opções',
@@ -817,6 +871,27 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
     },
     plugin: {
       globalWindowTitle: 'Proton & Gamescope Launch Manager — Perfil Global',
+    },
+    cleanup: {
+      tabTitle: 'Exclusão Total',
+      title: 'Exclusão Total (Limpeza Completa)',
+      subtitle: 'Remove tudo o que o plugin configurou ou baixou antes de desativar ou desinstalar.',
+      whatWillBeRemovedTitle: 'O que será removido:',
+      items: [
+        'Launch Options gerenciadas pelo plugin nos jogos da Steam (preservando argumentos extras de cada jogo).',
+        'launch_arguments gerenciados no Faugus Launcher (mantendo game_arguments e atalhos na Steam intactos).',
+        'Arquivos do addon ANR FG nos prefixos dos jogos e o cache compartilhado (~/.cache/proton-launch-manager/anr).',
+        'Arquivo profiles.json salvo e cache local do navegador.',
+      ],
+      startBtn: 'Excluir tudo do plugin',
+      confirmTitle: 'Tem certeza? Essa ação não pode ser desfeita.',
+      confirmBtn: 'Sim, excluir tudo',
+      cancelBtn: 'Cancelar',
+      runningBtn: 'Excluindo...',
+      doneSummary: (steamCount, faugusCount, anrCount) =>
+        `Limpeza concluída: ${steamCount} jogo(s) Steam, ${faugusCount} jogo(s) Faugus e ${anrCount} prefixo(s) ANR limpos.`,
+      partialError: (msg) => `Concluído com avisos: ${msg}`,
+      uninstallNextStep: 'Agora você já pode desativar ou remover o plugin em Millennium -> Plugins.',
     },
   },
 };

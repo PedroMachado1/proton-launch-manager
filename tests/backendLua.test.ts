@@ -49,6 +49,7 @@ test('backend/main.lua expõe funções RPC globais, chama millennium.ready() e 
   assert.match(source, /function\s+remove_anr\s*\(/);
   assert.match(source, /function\s+reconcile_anr\s*\(/);
   assert.match(source, /function\s+clean_anr_cache\s*\(/);
+  assert.match(source, /function\s+purge_all_data\s*\(/);
   assert.match(source, /millennium\.ready\s*\(\s*\)/);
   assert.equal(
     /created\s*==\s*nil/.test(source),
@@ -1260,6 +1261,174 @@ assert(bad2.ok == false, "symlink zip must be rejected")
     assert.equal(parsedGames[0].wow64, false);
     assert.equal(parsedGames[1].launch_arguments, 'KEEP=1');
     assert.equal(parsedGames[1].game_arguments, '-foo');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('backend/main.lua purge_all_data remove ANR de prefixos compartilhados, cache e profiles.json e restaura OptiScaler.ini', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-purge-test-'));
+  try {
+    const homeDir = path.join(tmpRoot, 'home');
+    const cacheRoot = path.join(tmpRoot, 'cache');
+    const configRoot = path.join(tmpRoot, 'config');
+    const sharedCustomDir = path.join(tmpRoot, 'shared-pfx/drive_c/windows/system32/umu/OptiScaler/custom');
+    const sharedDest = path.join(sharedCustomDir, 'Apex Neural Rendering FG');
+    const sharedIni = path.join(tmpRoot, 'shared-pfx/drive_c/windows/system32/umu/OptiScaler.ini');
+    const separateCustomDir = path.join(tmpRoot, 'sep-pfx/drive_c/windows/system32/umu/OptiScaler/custom');
+    const separateDest = path.join(separateCustomDir, 'Apex Neural Rendering FG');
+    const anrCacheDir = path.join(cacheRoot, 'proton-launch-manager/anr');
+    const cfgDir = path.join(configRoot, 'millennium/plugins/launch-manager');
+    const profilesPath = path.join(cfgDir, 'profiles.json');
+
+    fs.mkdirSync(path.join(sharedDest, 'dlssg'), { recursive: true });
+    fs.writeFileSync(path.join(sharedDest, 'dlssg/nvngx_dlssg.dll'), 'DLL');
+    fs.writeFileSync(
+      path.join(sharedDest, 'nr_fg_install.json'),
+      JSON.stringify({
+        optiscaler_ini: sharedIni,
+        ini_existed: true,
+        before: { FGInput: 'auto', FGNvngxReplacement: '', DisableHudless: 'true' },
+      }),
+    );
+    fs.writeFileSync(
+      sharedIni,
+      '[FrameGen]\nFGInput=nvngxfg\nFGNvngxReplacement=Apex Neural Rendering FG\nDisableHudless=false\n',
+    );
+
+    fs.mkdirSync(path.join(separateDest, 'dlssg'), { recursive: true });
+    fs.writeFileSync(path.join(separateDest, 'dlssg/nvngx_dlssg.dll'), 'DLL2');
+    fs.writeFileSync(
+      path.join(separateDest, 'nr_fg_install.json'),
+      JSON.stringify({ optiscaler_ini: path.join(tmpRoot, 'sep-missing.ini'), ini_existed: false, before: {} }),
+    );
+
+    fs.mkdirSync(anrCacheDir, { recursive: true });
+    fs.writeFileSync(path.join(anrCacheDir, 'anr-fg-V.B20-addon.zip'), 'ZIP');
+    fs.writeFileSync(
+      path.join(anrCacheDir, 'manifest.json'),
+      JSON.stringify({
+        tag: 'FG-V.B20',
+        asset: 'anr-fg-V.B20-addon.zip',
+        installed_apps: {
+          '100': { destDir: sharedDest, umuDir: path.dirname(sharedIni), tag: 'FG-V.B20' },
+          '200': { destDir: sharedDest, umuDir: path.dirname(sharedIni), tag: 'FG-V.B20' },
+          '300': { destDir: separateDest, umuDir: path.dirname(path.dirname(separateCustomDir)), tag: 'FG-V.B20' },
+        },
+      }),
+    );
+
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.writeFileSync(profilesPath, JSON.stringify({ version: 1, global: {}, apps: {} }));
+
+    const luaHarness = `
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local function exists(p)
+	local f = io.open(p, "rb")
+	if f then f:close(); return true end
+	return os.execute("test -e " .. string.format("%q", p)) == 0
+end
+local function is_dir(p) return os.execute("test -d " .. string.format("%q", p)) == 0 end
+local function is_file(p) return os.execute("test -f " .. string.format("%q", p)) == 0 end
+local fs_mod = {
+	exists = exists,
+	is_directory = is_dir,
+	is_file = is_file,
+	create_directories = function(p) return os.execute("mkdir -p " .. string.format("%q", p)) == 0 end,
+	remove = function(p) return os.remove(p) ~= nil end,
+	remove_all = function(p)
+		if os.execute("rm -rf " .. string.format("%q", p)) == 0 then return 1 end
+		return 0, "rm failed"
+	end,
+	list = function(p)
+		local out = {}
+		local h = io.popen("ls -A1 " .. string.format("%q", p) .. " 2>/dev/null")
+		if h then
+			for name in h:lines() do
+				local full = p .. "/" .. name
+				table.insert(out, { path = full, is_file = is_file(full), is_directory = is_dir(full) })
+			end
+			h:close()
+		end
+		return out
+	end,
+}
+local function json_decode_simple(s)
+	-- Use node? No, pure tiny stub: backend loads manifest via json.decode!
+	-- Better: parse via helper injected from JS below.
+	return _G.__TEST_JSON_DECODE(s)
+end
+local json_mod = {
+	decode = json_decode_simple,
+	encode = function(v)
+		if type(v) == "table" then return "{}" end
+		return tostring(v)
+	end,
+}
+package.preload["millennium"] = function() return { version = function() return "3.0.0" end, ready = function() end } end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return {} end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end, error = function() end } end
+package.preload["utils"] = function() return {
+	get_env = function(k) return os.getenv(k) end,
+	exec = function(cmd)
+		local h = io.popen(cmd)
+		local out = h and h:read("*a") or ""
+		local ok = h and h:close()
+		return out, ok and 0 or 1
+	end,
+} end
+
+_G.__TEST_JSON_DECODE = function(s)
+	if s:find("installed_apps") then
+		return {
+			tag = "FG-V.B20",
+			asset = "anr-fg-V.B20-addon.zip",
+			installed_apps = {
+				["100"] = { destDir = ${JSON.stringify(sharedDest)}, umuDir = ${JSON.stringify(path.dirname(sharedIni))}, tag = "FG-V.B20" },
+				["200"] = { destDir = ${JSON.stringify(sharedDest)}, umuDir = ${JSON.stringify(path.dirname(sharedIni))}, tag = "FG-V.B20" },
+				["300"] = { destDir = ${JSON.stringify(separateDest)}, umuDir = ${JSON.stringify(path.dirname(path.dirname(separateCustomDir)))}, tag = "FG-V.B20" },
+			},
+		}
+	end
+	if s:find("optiscaler_ini") and s:find("auto") then
+		return {
+			optiscaler_ini = ${JSON.stringify(sharedIni)},
+			ini_existed = true,
+			before = { FGInput = "auto", FGNvngxReplacement = "", DisableHudless = "true" },
+		}
+	end
+	return { optiscaler_ini = "", ini_existed = false, before = {} }
+end
+
+local backend = dofile(backend_path)
+local res = backend.purge_all_data()
+assert(res.ok == true, "purge_all_data failed")
+assert(res.removedAnrApps == 3, "expected 3 removed apps, got " .. tostring(res.removedAnrApps))
+assert(res.removedCache == true, "expected removedCache=true")
+assert(res.removedProfilesFile == true, "expected removedProfilesFile=true")
+assert(not exists(${JSON.stringify(sharedDest)}), "shared ANR dir should be gone")
+assert(not exists(${JSON.stringify(separateDest)}), "separate ANR dir should be gone")
+assert(not exists(${JSON.stringify(anrCacheDir)}), "ANR cache dir should be gone")
+assert(not exists(${JSON.stringify(profilesPath)}), "profiles.json should be gone")
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CACHE_HOME: cacheRoot,
+        XDG_CONFIG_HOME: configRoot,
+      },
+      stdio: 'pipe',
+    });
+
+    const restoredIni = fs.readFileSync(sharedIni, 'utf8');
+    assert.ok(restoredIni.includes('FGInput=auto'), 'FGInput should be restored to auto');
+    assert.ok(restoredIni.includes('DisableHudless=true'), 'DisableHudless should be restored to true');
+    assert.equal(restoredIni.includes('FGNvngxReplacement='), false, 'FGNvngxReplacement should be removed');
+    assert.equal(fs.existsSync(cfgDir), false, 'empty config dir should be removed');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  detectOptiscalerQuickPreset,
   DLL_OVERRIDE_PRESETS,
   DXVK_FPS_PRESETS,
   GAMESCOPE_SHARPNESS_PRESETS,
@@ -19,6 +20,7 @@ import {
   getOptiscalerFgInputOptions,
   getOptiscalerFgOutputOptions,
   getOptiscalerOptions,
+  getOptiscalerQuickPresets,
   getOptiscalerUpscalerOptions,
   getProtonHudOptions,
   getSectionsMeta,
@@ -55,6 +57,7 @@ import {
 } from '../domain/profiles';
 import {
   createDefaultLaunchOptions,
+  createDefaultProfilesStore,
   type AppProfileMode,
   type LaunchOptionsConfig,
   type ProfilesStore,
@@ -74,6 +77,7 @@ import {
   type ResolvedFaugusContext,
 } from '../services/faugusManager';
 import { syncGlobalBoundApps } from '../services/globalSync';
+import { purgeAllPluginData, type PluginPurgeResult } from '../services/pluginCleanup';
 import {
   getCachedStore,
   getCurrentLanguage,
@@ -99,9 +103,8 @@ import {
   ResetIcon,
   SearchIcon,
   SectionIcon,
-  SlidersIcon,
   SuccessIcon,
-  TerminalPromptIcon,
+  TrashIcon,
   WarningIcon,
 } from './Icons';
 import {
@@ -245,10 +248,13 @@ export function LaunchManagerModal({
   const [viewContext, setViewContext] = useState<'app' | 'global'>(
     appId ? initialView : 'global',
   );
-  const [category, setCategory] = useState<CategoryFilterId>('salkim');
+  const [category, setCategory] = useState<CategoryFilterId | 'cleanup'>('salkim');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
+  const [cleanupConfirm, setCleanupConfirm] = useState<boolean>(false);
+  const [cleanupBusy, setCleanupBusy] = useState<boolean>(false);
+  const [cleanupResult, setCleanupResult] = useState<PluginPurgeResult | null>(null);
 
   const [store, setStore] = useState<ProfilesStore>(() => getCachedStore());
   const [language, setLanguage] = useState<UiLanguage>(() => getCurrentLanguage());
@@ -291,6 +297,10 @@ export function LaunchManagerModal({
   );
   const optiscalerDisableHudlessOptions = useMemo(
     () => getOptiscalerDisableHudlessOptions(language),
+    [language],
+  );
+  const optiscalerQuickPresets = useMemo(
+    () => getOptiscalerQuickPresets(language),
     [language],
   );
   const gamescopeDisplayOptions = useMemo(() => getGamescopeDisplayOptions(language), [language]);
@@ -542,8 +552,24 @@ export function LaunchManagerModal({
     [activeOptions, extraArgs, customPrefixArgs, language, isGlobalView],
   );
 
+  const isCleanupView = category === 'cleanup';
+
   const effectiveCategory: CategoryFilterId =
-    searchQuery.trim() && category !== 'active' ? 'all' : category;
+    isCleanupView
+      ? 'all'
+      : searchQuery.trim() && category !== 'active'
+        ? 'all'
+        : category;
+
+  const activeOptiscalerPresetId = useMemo(
+    () => detectOptiscalerQuickPreset(activeOptions),
+    [activeOptions],
+  );
+
+  const activeOptiscalerPresetSummary = useMemo(() => {
+    const found = optiscalerQuickPresets.find((p) => p.id === activeOptiscalerPresetId);
+    return found ? found.summary : m.optiscalerPresets.customHint;
+  }, [optiscalerQuickPresets, activeOptiscalerPresetId, m.optiscalerPresets.customHint]);
 
   const filteredItems = useMemo(
     () =>
@@ -1599,8 +1625,45 @@ export function LaunchManagerModal({
   const globalBoundCount = getGlobalBoundAppIds(store).length;
   const previewValue = manualPreviewEdit ? manualPreviewText : generatedPreview;
 
+  const handlePurgeAll = async () => {
+    setCleanupBusy(true);
+    setCleanupResult(null);
+    setBanner(null);
+    try {
+      const res = await purgeAllPluginData();
+      setCleanupResult(res);
+      setCleanupConfirm(false);
+      const emptyOpts = createDefaultLaunchOptions();
+      const emptyStore = createDefaultProfilesStore();
+      setStore(emptyStore);
+      setDraftGlobal(emptyOpts);
+      setAppMode('global');
+      setAppOptions({ ...emptyOpts });
+      setExtraArgs('');
+      setCustomPrefixArgs('');
+      setCustomGamescopeArgs('');
+      setManualPreviewEdit(false);
+      setAnrStatus(null);
+      setBaseline({
+        draftGlobal: { ...emptyOpts },
+        appMode: 'global',
+        appOptions: { ...emptyOpts },
+        extraArgs: '',
+        customPrefixArgs: '',
+        customGamescopeArgs: '',
+      });
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
   const activeCategoryMeta = useMemo(() => {
-    if (searchQuery.trim() || effectiveCategory === 'all' || effectiveCategory === 'active') {
+    if (
+      isCleanupView ||
+      searchQuery.trim() ||
+      effectiveCategory === 'all' ||
+      effectiveCategory === 'active'
+    ) {
       return null;
     }
     if (effectiveCategory === 'extras') {
@@ -1617,24 +1680,31 @@ export function LaunchManagerModal({
       title: sec.title,
       subtitle: sec.subtitle,
     };
-  }, [searchQuery, effectiveCategory, m.extrasPane, sectionsMeta]);
+  }, [isCleanupView, searchQuery, effectiveCategory, m.extrasPane, sectionsMeta]);
 
-  const globalSummaryPills = useMemo(
-    () => m.subtitleGlobal(activeCount, globalBoundCount).split(' · ').filter(Boolean),
-    [m, activeCount, globalBoundCount],
-  );
+  const headerSubtitle = loading
+    ? m.loadingText
+    : isGlobalView
+      ? m.subtitleGlobal(activeCount, globalBoundCount)
+      : appMode === 'disabled'
+        ? `${m.subtitleAppDisabled(appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`
+        : `${m.subtitleApp(activeCount, m.modes[appMode], appId ?? 0)}${faugusCtx ? ` · ${m.faugusBadge}` : ''}`;
 
   const hasBanners = Boolean(
-    (!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
-      hudConflict ||
-      mangoGamescopeConflict ||
-      anrFgOutputMismatch ||
-      banner,
+    !isCleanupView &&
+      ((!loading && !isGlobalView && (appMode === 'global' || appMode === 'disabled')) ||
+        hudConflict ||
+        mangoGamescopeConflict ||
+        anrFgOutputMismatch ||
+        banner),
   );
 
-  const selectCategory = (nextCat: CategoryFilterId) => {
+  const selectCategory = (nextCat: CategoryFilterId | 'cleanup') => {
     setCategory(nextCat);
     setSearchQuery('');
+    if (nextCat !== 'cleanup') {
+      setCleanupConfirm(false);
+    }
   };
 
   let lastRenderedSection: OptionDescriptorSection | null = null;
@@ -1649,48 +1719,9 @@ export function LaunchManagerModal({
         <style>{MODAL_STYLES}</style>
 
         <header className="plm-header">
-          <div className="plm-header-identity">
-            <div className="plm-header-badge-icon">
-              {isGlobalView ? <GlobeIcon /> : <SlidersIcon />}
-            </div>
-            <div className="plm-header-text">
-              <h2 className="plm-header-title">{isGlobalView ? m.globalTitle : gameName}</h2>
-              {loading ? (
-                <p className="plm-header-sub">{m.loadingText}</p>
-              ) : isGlobalView ? (
-                <div className="plm-header-pills">
-                  {globalSummaryPills.map((pill, idx) => (
-                    <span
-                      key={idx}
-                      className={`plm-meta-pill ${idx === 0 ? 'plm-meta-pill--blue' : ''}`.trim()}
-                    >
-                      {pill}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <div className="plm-header-pills">
-                  {appMode === 'disabled' ? (
-                    <span className="plm-meta-pill plm-meta-pill--amber">{m.modes.disabled}</span>
-                  ) : (
-                    <>
-                      <span className="plm-meta-pill plm-meta-pill--blue">
-                        {ui.settingsPanel.activeOptionsCount(activeCount)}
-                      </span>
-                      <span
-                        className={`plm-meta-pill ${appMode === 'custom' ? 'plm-meta-pill--green' : ''}`.trim()}
-                      >
-                        {m.modes[appMode]}
-                      </span>
-                    </>
-                  )}
-                  <span className="plm-meta-pill plm-meta-pill--neutral">AppID {appId ?? 0}</span>
-                  {faugusCtx && (
-                    <span className="plm-meta-pill plm-meta-pill--faugus">{m.faugusBadge}</span>
-                  )}
-                </div>
-              )}
-            </div>
+          <div className="plm-header-text">
+            <h2 className="plm-header-title">{isGlobalView ? m.globalTitle : gameName}</h2>
+            <p className="plm-header-sub">{headerSubtitle}</p>
           </div>
 
           <div className="plm-header-right">
@@ -1722,7 +1753,7 @@ export function LaunchManagerModal({
             <div className="plm-nav-list" role="tablist" aria-orientation="vertical">
               {sectionsMeta.map((sec) => {
                 const count = sectionActiveCounts[sec.id];
-                const isActive = effectiveCategory === sec.id;
+                const isActive = !isCleanupView && effectiveCategory === sec.id;
                 return (
                   <button
                     key={sec.id}
@@ -1748,9 +1779,9 @@ export function LaunchManagerModal({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={effectiveCategory === 'extras'}
+                  aria-selected={!isCleanupView && effectiveCategory === 'extras'}
                   className="plm-nav-item"
-                  data-active={effectiveCategory === 'extras' ? 'true' : 'false'}
+                  data-active={!isCleanupView && effectiveCategory === 'extras' ? 'true' : 'false'}
                   onClick={() => selectCategory('extras')}
                 >
                   <span className="plm-nav-item-left">
@@ -1770,9 +1801,9 @@ export function LaunchManagerModal({
               <button
                 type="button"
                 role="tab"
-                aria-selected={effectiveCategory === 'active'}
+                aria-selected={!isCleanupView && effectiveCategory === 'active'}
                 className="plm-nav-item"
-                data-active={effectiveCategory === 'active' ? 'true' : 'false'}
+                data-active={!isCleanupView && effectiveCategory === 'active' ? 'true' : 'false'}
                 onClick={() => selectCategory('active')}
               >
                 <span className="plm-nav-item-left">
@@ -1789,9 +1820,9 @@ export function LaunchManagerModal({
               <button
                 type="button"
                 role="tab"
-                aria-selected={effectiveCategory === 'all'}
+                aria-selected={!isCleanupView && effectiveCategory === 'all'}
                 className="plm-nav-item"
-                data-active={effectiveCategory === 'all' ? 'true' : 'false'}
+                data-active={!isCleanupView && effectiveCategory === 'all' ? 'true' : 'false'}
                 onClick={() => selectCategory('all')}
               >
                 <span className="plm-nav-item-left">
@@ -1799,6 +1830,22 @@ export function LaunchManagerModal({
                   <span className="plm-nav-item-label">{m.allCategories}</span>
                 </span>
                 <span className="plm-nav-count">{allVisibleCount}</span>
+              </button>
+
+              <div className="plm-nav-sep" />
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isCleanupView}
+                className="plm-nav-item plm-nav-item--danger"
+                data-active={isCleanupView ? 'true' : 'false'}
+                onClick={() => selectCategory('cleanup')}
+              >
+                <span className="plm-nav-item-left">
+                  <TrashIcon className="plm-nav-icon" />
+                  <span className="plm-nav-item-label">{ui.cleanup.tabTitle}</span>
+                </span>
               </button>
             </div>
 
@@ -1844,41 +1891,43 @@ export function LaunchManagerModal({
           </aside>
 
           <section className="plm-main">
-            <div className="plm-toolbar">
-              <div className="plm-search-wrap">
-                <SearchIcon className="plm-search-icon" />
-                <input
-                  type="text"
-                  className="plm-search-input"
-                  value={searchQuery}
-                  placeholder={m.searchPlaceholder}
-                  aria-label={m.searchPlaceholder}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                />
-                {searchQuery.length > 0 && (
-                  <button
-                    type="button"
-                    className="plm-search-clear"
-                    aria-label={m.searchClearAria}
-                    onClick={() => setSearchQuery('')}
-                  >
-                    ×
-                  </button>
+            {!isCleanupView && (
+              <div className="plm-toolbar">
+                <div className="plm-search-wrap">
+                  <SearchIcon className="plm-search-icon" />
+                  <input
+                    type="text"
+                    className="plm-search-input"
+                    value={searchQuery}
+                    placeholder={m.searchPlaceholder}
+                    aria-label={m.searchPlaceholder}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                  />
+                  {searchQuery.length > 0 && (
+                    <button
+                      type="button"
+                      className="plm-search-clear"
+                      aria-label={m.searchClearAria}
+                      onClick={() => setSearchQuery('')}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                {!isGlobalView && appId && (
+                  <div className="plm-toolbar-mode" aria-label={m.modeDropdownAria}>
+                    <Dropdown
+                      rgOptions={modeDropdownOptions}
+                      selectedOption={appMode}
+                      disabled={loading || saving}
+                      onChange={(opt) => handleModeChange(opt.data as AppProfileMode)}
+                    />
+                  </div>
                 )}
               </div>
-
-              {!isGlobalView && appId && (
-                <div className="plm-toolbar-mode" aria-label={m.modeDropdownAria}>
-                  <Dropdown
-                    rgOptions={modeDropdownOptions}
-                    selectedOption={appMode}
-                    disabled={loading || saving}
-                    onChange={(opt) => handleModeChange(opt.data as AppProfileMode)}
-                  />
-                </div>
-              )}
-            </div>
+            )}
 
             {hasBanners && (
               <div className="plm-banners">
@@ -1951,7 +2000,96 @@ export function LaunchManagerModal({
             )}
 
             <div className="plm-list-scroll">
-              {loading ? (
+              {isCleanupView ? (
+                <div className="plm-cleanup-pane">
+                  <div className="plm-category-header">
+                    <h3 className="plm-category-title">{ui.cleanup.title}</h3>
+                    <p className="plm-category-sub">{ui.cleanup.subtitle}</p>
+                  </div>
+
+                  <div className="plm-cleanup-block">
+                    <h4 className="plm-cleanup-block-title">{ui.cleanup.whatWillBeRemovedTitle}</h4>
+                    <ul className="plm-cleanup-list">
+                      {ui.cleanup.items.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {!cleanupConfirm ? (
+                    <div className="plm-cleanup-actions">
+                      <button
+                        type="button"
+                        className="plm-danger-btn"
+                        disabled={cleanupBusy}
+                        onClick={() => {
+                          setCleanupResult(null);
+                          setCleanupConfirm(true);
+                        }}
+                      >
+                        <TrashIcon className="plm-ghost-btn-icon" />
+                        <span>{ui.cleanup.startBtn}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="plm-cleanup-confirm">
+                      <p className="plm-cleanup-confirm-title">{ui.cleanup.confirmTitle}</p>
+                      <div className="plm-cleanup-actions">
+                        <button
+                          type="button"
+                          className="plm-danger-btn"
+                          disabled={cleanupBusy}
+                          onClick={handlePurgeAll}
+                        >
+                          {cleanupBusy ? (
+                            <Spinner className="plm-spinner" />
+                          ) : (
+                            <TrashIcon className="plm-ghost-btn-icon" />
+                          )}
+                          <span>{cleanupBusy ? ui.cleanup.runningBtn : ui.cleanup.confirmBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="plm-secondary-btn"
+                          disabled={cleanupBusy}
+                          onClick={() => setCleanupConfirm(false)}
+                        >
+                          {ui.cleanup.cancelBtn}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {cleanupResult && (
+                    <div
+                      className={`plm-cleanup-result ${cleanupResult.ok ? 'plm-cleanup-result--ok' : 'plm-cleanup-result--err'}`.trim()}
+                    >
+                      <div>
+                        {ui.cleanup.doneSummary(
+                          cleanupResult.clearedSteamGames,
+                          cleanupResult.clearedFaugusGames,
+                          cleanupResult.removedAnrApps,
+                        )}
+                      </div>
+                      {!cleanupResult.ok && (
+                        <div>
+                          {ui.cleanup.partialError(
+                            [
+                              cleanupResult.backendError,
+                              cleanupResult.failedGames.length > 0
+                                ? `AppIDs: ${cleanupResult.failedGames.join(', ')}`
+                                : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · '),
+                          )}
+                        </div>
+                      )}
+                      <div>{ui.cleanup.uninstallNextStep}</div>
+                    </div>
+                  )}
+                </div>
+              ) : loading ? (
                 <div className="plm-loading-state">
                   <Spinner className="plm-modal-spinner" />
                   <span>{m.loadingText}</span>
@@ -1959,14 +2097,30 @@ export function LaunchManagerModal({
               ) : (
                 <>
                   {activeCategoryMeta && (
-                    <div className="plm-category-hero">
-                      <div className="plm-category-hero-icon">
-                        <SectionIcon section={activeCategoryMeta.section} />
+                    <div className="plm-category-header">
+                      <h3 className="plm-category-title">{activeCategoryMeta.title}</h3>
+                      <p className="plm-category-sub">{activeCategoryMeta.subtitle}</p>
+                    </div>
+                  )}
+
+                  {effectiveCategory === 'optiscaler' && !searchQuery.trim() && (
+                    <div className="plm-quick-presets">
+                      <div className="plm-quick-presets-head">{m.optiscalerPresets.title}</div>
+                      <div className="plm-quick-presets-row">
+                        {optiscalerQuickPresets.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className="plm-quick-preset-btn"
+                            data-active={activeOptiscalerPresetId === preset.id ? 'true' : 'false'}
+                            disabled={controlsReadOnly || saving}
+                            onClick={() => updateActiveOptions(preset.patch)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
                       </div>
-                      <div className="plm-category-hero-text">
-                        <h3 className="plm-category-hero-title">{activeCategoryMeta.title}</h3>
-                        <p className="plm-category-hero-sub">{activeCategoryMeta.subtitle}</p>
-                      </div>
+                      <p className="plm-quick-presets-summary">{activeOptiscalerPresetSummary}</p>
                     </div>
                   )}
 
@@ -2032,10 +2186,10 @@ export function LaunchManagerModal({
           </section>
         </div>
 
+        {!isCleanupView && (
         <footer className="plm-footer">
           {!manualPreviewEdit ? (
             <div className="plm-footer-cmd">
-              <TerminalPromptIcon className="plm-footer-cmd-prefix" />
               <div
                 className={`plm-footer-cmd-text ${previewValue ? '' : 'plm-footer-cmd-text--empty'}`.trim()}
                 title={previewValue || m.footer.noOptionsTitle}
@@ -2071,7 +2225,6 @@ export function LaunchManagerModal({
             </div>
           ) : (
             <div className="plm-footer-cmd">
-              <TerminalPromptIcon className="plm-footer-cmd-prefix" />
               <input
                 type="text"
                 className="plm-input"
@@ -2140,6 +2293,7 @@ export function LaunchManagerModal({
             </div>
           </div>
         </footer>
+        )}
       </div>
     </ModalFrame>
   );

@@ -1,6 +1,7 @@
 import type {
   GamescopeDisplayMode,
   GamescopeUpscaleFilter,
+  LaunchOptionsConfig,
   OptiScalerFgInput,
   OptiScalerFgOutput,
   OptiScalerMode,
@@ -44,19 +45,19 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'salkim',
       title: 'Proton Wineland (Salkim)',
       shortTitle: 'Proton Salkim',
-      subtitle: 'Variables exclusive to Proton-Salkim/Wineland (RADV, native HUD, DXVK low latency, Wayland, and audio).',
+      subtitle: 'Variables exclusive to Proton-Salkim/Wineland (Upscalers, RADV, native HUD, DXVK low latency, Wayland, and audio).',
     },
     {
       id: 'optiscaler',
-      title: 'OptiScaler, FrameGen & Upscaling',
+      title: 'OptiScaler & FrameGen',
       shortTitle: 'OptiScaler & FG',
-      subtitle: 'Pre-game OptiScaler & Frame Generation config (OptiFG, DLSSG, FSR FG, XeFG), ANR FG add-on, and Proton upscaler upgrades.',
+      subtitle: 'OptiScaler pre-game config, Frame Generation (OptiFG, FSR FG, XeFG, DLSSG), and ANR FG add-on.',
     },
     {
       id: 'proton',
       title: 'Official Proton / GE-Proton & Compatibility',
       shortTitle: 'GE-Proton / General',
-      subtitle: 'Wayland/HDR, NTSync/WOW64, local shader cache, and compatibility fallbacks.',
+      subtitle: 'GE-Proton upscalers (FSR 4, MLFG, XeSS, DLSS, NVAPI), Wayland/HDR, NTSync/WOW64, and fallbacks.',
     },
     {
       id: 'performance',
@@ -82,19 +83,19 @@ export const SECTIONS_META_BY_LANG: Record<UiLanguage, readonly SectionMeta[]> =
       id: 'salkim',
       title: 'Proton Wineland (Salkim)',
       shortTitle: 'Proton Salkim',
-      subtitle: 'Variáveis exclusivas do Proton-Salkim/Wineland (RADV, HUD nativo, baixa latência DXVK, Wayland e áudio).',
+      subtitle: 'Variáveis exclusivas do Proton-Salkim/Wineland (Upscalers, RADV, HUD nativo, baixa latência DXVK, Wayland e áudio).',
     },
     {
       id: 'optiscaler',
-      title: 'OptiScaler, FrameGen e Upscaling',
+      title: 'OptiScaler & FrameGen',
       shortTitle: 'OptiScaler & FG',
-      subtitle: 'Pré-configuração do OptiScaler e Frame Generation (OptiFG, DLSSG, FSR FG, XeFG), addon ANR FG e upgrades de upscalers do Proton.',
+      subtitle: 'Pré-configuração do OptiScaler, Frame Generation (OptiFG, FSR FG, XeFG, DLSSG) e addon ANR FG.',
     },
     {
       id: 'proton',
       title: 'Proton Oficial / GE-Proton & Compatibilidade Geral',
       shortTitle: 'GE-Proton / Geral',
-      subtitle: 'Wayland/HDR, NTSync/WOW64, cache local de shaders e fallbacks de compatibilidade.',
+      subtitle: 'Upscalers do GE-Proton (FSR 4, MLFG, XeSS, DLSS, NVAPI), Wayland/HDR, NTSync/WOW64 e fallbacks.',
     },
     {
       id: 'performance',
@@ -253,6 +254,254 @@ export function getOptiscalerDisableHudlessOptions(
   lang: UiLanguage = 'en',
 ): readonly SelectOption<OptiScalerTriBool>[] {
   return OPTISCALER_DISABLE_HUDLESS_OPTIONS_BY_LANG[lang];
+}
+
+export type OptiScalerQuickPresetId =
+  | 'off'
+  | 'fsr-only'
+  | 'optifg-fsr'
+  | 'optifg-xefg'
+  | 'anr-dlssg';
+
+export interface OptiScalerQuickPreset {
+  id: OptiScalerQuickPresetId;
+  label: string;
+  summary: string;
+  patch: Partial<LaunchOptionsConfig>;
+}
+
+const OPTISCALER_QUICK_PRESETS_BY_LANG: Record<UiLanguage, readonly OptiScalerQuickPreset[]> = {
+  en: [
+    {
+      id: 'off',
+      label: 'Off',
+      summary: 'Disables OptiScaler, Frame Generation, and ANR FG for this profile.',
+      patch: {
+        protonUseOptiscaler: '',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: '',
+        optiscalerFgInput: '',
+        optiscalerFgOutput: '',
+        optiscalerFgEnabled: false,
+        optiscalerHudFix: false,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'fsr-only',
+      label: 'FSR 4 Only',
+      summary: 'Injects OptiScaler nightly with FSR 3.1 / FSR 4 upscaling and no Frame Generation.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: 'fsr31',
+        optiscalerFgInput: '',
+        optiscalerFgOutput: '',
+        optiscalerFgEnabled: false,
+        optiscalerHudFix: false,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'optifg-fsr',
+      label: 'OptiFG + FSR FG',
+      summary: 'For games without native FG (e.g. Death Stranding): OptiFG with FSR 3.1/4 FG and HUDfix.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: 'fsr31',
+        optiscalerFgInput: 'Upscaler',
+        optiscalerFgOutput: 'FSRFG',
+        optiscalerFgEnabled: true,
+        optiscalerHudFix: true,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'optifg-xefg',
+      label: 'OptiFG + XeFG',
+      summary: 'Universal alternative for games without native FG using Intel XeFG output and HUDfix.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: 'fsr31',
+        optiscalerFgInput: 'Upscaler',
+        optiscalerFgOutput: 'XeFG',
+        optiscalerFgEnabled: true,
+        optiscalerHudFix: true,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'anr-dlssg',
+      label: 'ANR FG (DLSS-G)',
+      summary: 'For games with native DLSS Frame Generation: installs Apex Neural Rendering FG via NvngxFG.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: true,
+        optiscalerUpscaler: '',
+        optiscalerFgInput: 'NvngxFG',
+        optiscalerFgOutput: '',
+        optiscalerFgEnabled: false,
+        optiscalerHudFix: false,
+        optiscalerDisableHudless: 'false',
+      },
+    },
+  ],
+  'pt-BR': [
+    {
+      id: 'off',
+      label: 'Desligado',
+      summary: 'Desativa OptiScaler, Frame Generation e ANR FG neste perfil.',
+      patch: {
+        protonUseOptiscaler: '',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: '',
+        optiscalerFgInput: '',
+        optiscalerFgOutput: '',
+        optiscalerFgEnabled: false,
+        optiscalerHudFix: false,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'fsr-only',
+      label: 'Só FSR 4',
+      summary: 'Injeta OptiScaler nightly com upscaling FSR 3.1 / FSR 4, sem Frame Generation.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: 'fsr31',
+        optiscalerFgInput: '',
+        optiscalerFgOutput: '',
+        optiscalerFgEnabled: false,
+        optiscalerHudFix: false,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'optifg-fsr',
+      label: 'OptiFG + FSR FG',
+      summary: 'Para jogos sem FG nativo (ex.: Death Stranding): OptiFG com FSR 3.1/4 FG e HUDfix.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: 'fsr31',
+        optiscalerFgInput: 'Upscaler',
+        optiscalerFgOutput: 'FSRFG',
+        optiscalerFgEnabled: true,
+        optiscalerHudFix: true,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'optifg-xefg',
+      label: 'OptiFG + XeFG',
+      summary: 'Alternativa universal para jogos sem FG nativo usando saída Intel XeFG e HUDfix.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: false,
+        optiscalerUpscaler: 'fsr31',
+        optiscalerFgInput: 'Upscaler',
+        optiscalerFgOutput: 'XeFG',
+        optiscalerFgEnabled: true,
+        optiscalerHudFix: true,
+        optiscalerDisableHudless: '',
+      },
+    },
+    {
+      id: 'anr-dlssg',
+      label: 'ANR FG (DLSS-G)',
+      summary: 'Para jogos com DLSS Frame Gen nativo: ativa Apex Neural Rendering FG via NvngxFG.',
+      patch: {
+        protonUseOptiscaler: 'nightly',
+        protonUseAnrFg: true,
+        optiscalerUpscaler: '',
+        optiscalerFgInput: 'NvngxFG',
+        optiscalerFgOutput: '',
+        optiscalerFgEnabled: false,
+        optiscalerHudFix: false,
+        optiscalerDisableHudless: 'false',
+      },
+    },
+  ],
+};
+
+export function getOptiscalerQuickPresets(
+  lang: UiLanguage = 'en',
+): readonly OptiScalerQuickPreset[] {
+  return OPTISCALER_QUICK_PRESETS_BY_LANG[lang];
+}
+
+function getEffectiveOptiModeLocal(options: LaunchOptionsConfig): OptiScalerMode {
+  if (options.protonUseAnrFg) return 'nightly';
+  if (options.protonUseOptiscaler === '') return '';
+  if (
+    options.optiscalerFgInput === 'NvngxFG' ||
+    options.optiscalerFgInput === 'XeFG' ||
+    (options.optiscalerFgInput !== '' && options.optiscalerFgOutput === 'DLSSG')
+  ) {
+    return 'nightly';
+  }
+  return options.protonUseOptiscaler;
+}
+
+export function detectOptiscalerQuickPreset(
+  options: LaunchOptionsConfig,
+): OptiScalerQuickPresetId | 'custom' {
+  const mode = getEffectiveOptiModeLocal(options);
+  if (mode === '' && !options.protonUseAnrFg) {
+    return 'off';
+  }
+  if (
+    mode !== '' &&
+    !options.protonUseAnrFg &&
+    options.optiscalerUpscaler === 'fsr31' &&
+    options.optiscalerFgInput === '' &&
+    options.optiscalerFgOutput === '' &&
+    !options.optiscalerFgEnabled &&
+    !options.optiscalerHudFix &&
+    options.optiscalerDisableHudless === ''
+  ) {
+    return 'fsr-only';
+  }
+  if (
+    mode !== '' &&
+    !options.protonUseAnrFg &&
+    options.optiscalerUpscaler === 'fsr31' &&
+    options.optiscalerFgInput === 'Upscaler' &&
+    options.optiscalerFgOutput === 'FSRFG' &&
+    options.optiscalerFgEnabled &&
+    options.optiscalerHudFix &&
+    options.optiscalerDisableHudless === ''
+  ) {
+    return 'optifg-fsr';
+  }
+  if (
+    mode !== '' &&
+    !options.protonUseAnrFg &&
+    options.optiscalerUpscaler === 'fsr31' &&
+    options.optiscalerFgInput === 'Upscaler' &&
+    options.optiscalerFgOutput === 'XeFG' &&
+    options.optiscalerFgEnabled &&
+    options.optiscalerHudFix &&
+    options.optiscalerDisableHudless === ''
+  ) {
+    return 'optifg-xefg';
+  }
+  if (
+    mode === 'nightly' &&
+    options.protonUseAnrFg &&
+    options.optiscalerUpscaler === '' &&
+    options.optiscalerFgInput === 'NvngxFG' &&
+    options.optiscalerFgOutput === '' &&
+    !options.optiscalerFgEnabled &&
+    !options.optiscalerHudFix &&
+    options.optiscalerDisableHudless === 'false'
+  ) {
+    return 'anr-dlssg';
+  }
+  return 'custom';
 }
 
 const GAMESCOPE_DISPLAY_OPTIONS_BY_LANG: Record<UiLanguage, readonly SelectOption<GamescopeDisplayMode>[]> = {

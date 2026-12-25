@@ -2626,6 +2626,101 @@ function clean_anr_cache()
 	}
 end
 
+---@ffi
+---@return table
+function purge_all_data()
+	local errors = {}
+	local removed_anr_apps = 0
+	local removed_cache = false
+	local removed_profiles = false
+
+	local cache_dir, manifest, man_err = load_anr_manifest()
+	if not cache_dir then
+		table.insert(errors, tostring(man_err or "Failed to load ANR manifest"))
+	else
+		local removed_dirs = {}
+		local failed_dirs = {}
+		local app_keys = {}
+		for app_str in pairs(manifest.installed_apps) do
+			table.insert(app_keys, app_str)
+		end
+		table.sort(app_keys)
+
+		for _, app_str in ipairs(app_keys) do
+			local entry = manifest.installed_apps[app_str]
+			local dest = type(entry) == "table" and entry.destDir or nil
+			if type(dest) == "string" and dest ~= "" and removed_dirs[dest] then
+				manifest.installed_apps[app_str] = nil
+				removed_anr_apps = removed_anr_apps + 1
+			elseif type(dest) == "string" and dest ~= "" and failed_dirs[dest] then
+				-- Keep entry in manifest because removing this shared folder already failed.
+			else
+				local ok_rem, rem_err = remove_anr_entry(app_str, entry)
+				if ok_rem then
+					if type(dest) == "string" and dest ~= "" then
+						removed_dirs[dest] = true
+					end
+					manifest.installed_apps[app_str] = nil
+					removed_anr_apps = removed_anr_apps + 1
+				else
+					if type(dest) == "string" and dest ~= "" then
+						failed_dirs[dest] = true
+					end
+					table.insert(errors, tostring(rem_err or ("Failed to remove ANR for AppID " .. app_str)))
+				end
+			end
+		end
+
+		if fs.is_directory(cache_dir) then
+			local entries = fs.list(cache_dir)
+			if type(entries) == "table" then
+				for _, entry in ipairs(entries) do
+					if entry.is_file and entry.path:match("/anr%-fg%-.*%-addon%.zip") then
+						pcall(fs.remove, entry.path)
+					end
+				end
+			end
+		end
+
+		manifest.tag = nil
+		manifest.asset = nil
+		manifest.url = nil
+		manifest.sha256 = nil
+
+		if count_table_keys(manifest.installed_apps) == 0 then
+			removed_cache = prune_anr_cache_if_unused(cache_dir, manifest)
+		else
+			local saved_ok, saved_err = save_anr_manifest(cache_dir, manifest)
+			if not saved_ok then
+				table.insert(errors, tostring(saved_err or "Failed to update ANR manifest"))
+			end
+		end
+	end
+
+	local config_dir, profiles_path, path_err = resolve_profiles_path()
+	if not profiles_path then
+		table.insert(errors, tostring(path_err or "Failed to resolve profiles path"))
+	elseif fs.exists(profiles_path) then
+		local call_ok, rm_res, rm_err = pcall(fs.remove, profiles_path)
+		if not call_ok or rm_res == false or fs.exists(profiles_path) then
+			table.insert(errors, tostring(rm_err or "Failed to remove profiles.json"))
+		else
+			removed_profiles = true
+			remove_dir_if_empty(config_dir)
+		end
+	else
+		remove_dir_if_empty(config_dir)
+	end
+
+	return {
+		ok = (#errors == 0),
+		removedAnrApps = removed_anr_apps,
+		removedCache = removed_cache,
+		removedProfilesFile = removed_profiles,
+		errors = errors,
+	}
+end
+
 local function on_load()
 	logger:info("Proton & Gamescope Launch Manager backend loaded (Millennium " .. tostring(millennium.version()) .. ")")
 	millennium.ready()
@@ -2648,4 +2743,5 @@ return {
 	remove_anr = remove_anr,
 	reconcile_anr = reconcile_anr,
 	clean_anr_cache = clean_anr_cache,
+	purge_all_data = purge_all_data,
 }
