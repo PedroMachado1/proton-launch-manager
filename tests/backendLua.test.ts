@@ -2355,3 +2355,143 @@ assert(backend.cancel_proton_job({ target = "GE-Proton-latest", kind = "install"
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('backend/main.lua Proton Manager: ignora CA bundle inexistente/não-PEM e aceita CURLOPT_CAINFO/CAPATH em libcurl real', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'plm-pm-ca-'));
+  try {
+    const fakeNotPem = path.join(tmpRoot, 'not-a-pem.txt');
+    fs.writeFileSync(fakeNotPem, 'hello world not a certificate\n');
+    const steamRoot = path.join(tmpRoot, 'steam');
+    const homeDir = path.join(tmpRoot, 'home');
+    const configRoot = path.join(tmpRoot, 'config');
+    fs.mkdirSync(path.join(steamRoot, 'compatibilitytools.d'), { recursive: true });
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(configRoot, { recursive: true });
+
+    const luaHarness = `
+local ffi = require("ffi")
+ffi.cdef [[
+struct pollfd { int fd; short events; short revents; };
+int poll(struct pollfd *fds, unsigned long nfds, int timeout);
+]]
+
+local backend_path = ${JSON.stringify(BACKEND_PATH)}
+local steam_root = ${JSON.stringify(steamRoot)}
+local sh_q = function(s) return "'" .. tostring(s):gsub("'", "'\\\\''") .. "'" end
+local utils_mod = {
+  exec = function(cmd)
+    local wrapped = "{ " .. cmd .. "; }; printf '\\n__RC__%d' $?"
+    local p = io.popen(wrapped, "r")
+    if not p then return nil, 1 end
+    local raw = p:read("*a") or ""
+    p:close()
+    local out, rc = raw:match("^(.*)\\n__RC__(%d+)$")
+    if not rc then return raw, 1 end
+    return out, tonumber(rc)
+  end
+}
+local function exists(p) local _, c = utils_mod.exec("test -e " .. sh_q(p)); return c == 0 end
+local function is_dir(p) local _, c = utils_mod.exec("test -d " .. sh_q(p)); return c == 0 end
+local function is_file(p) local _, c = utils_mod.exec("test -f " .. sh_q(p)); return c == 0 end
+local fs_mod = {
+  exists = exists, is_directory = is_dir, is_file = is_file,
+  create_directories = function(p) local _, c = utils_mod.exec("mkdir -p " .. sh_q(p)); return c == 0 end,
+  remove = function(p) local _, c = utils_mod.exec("rm -f " .. sh_q(p) .. " 2>/dev/null || rmdir " .. sh_q(p) .. " 2>/dev/null"); return c == 0 end,
+  remove_all = function(p) local _, c = utils_mod.exec("rm -rf " .. sh_q(p)); return c == 0 and 1 or nil end,
+  rename = function(a, b) return os.rename(a, b) end,
+  canonical = function(p) local out, c = utils_mod.exec("readlink -f " .. sh_q(p)); return c == 0 and (out:gsub("%s+$", "")) or p end,
+  list = function(p)
+    local out, c = utils_mod.exec("ls -A1 " .. sh_q(p) .. " 2>/dev/null")
+    if c ~= 0 then return nil end
+    local items = {}
+    for name in out:gmatch("[^\\n]+") do
+      local full = p .. "/" .. name
+      table.insert(items, { name = name, path = full, is_file = is_file(full), is_directory = is_dir(full) })
+    end
+    return items
+  end,
+}
+local json_mod = {
+  encode = function() return "{}" end,
+  decode = function(str)
+    local cmd = "python3 -c " .. sh_q([[
+import json, sys
+def emit(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str):
+        return '"' + v.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"').replace('\\n', '\\\\n').replace('\\r', '\\\\r') + '"'
+    if isinstance(v, list): return "{" + ",".join(emit(x) for x in v) + "}"
+    if isinstance(v, dict): return "{" + ",".join("[" + emit(str(k)) + "]=" + emit(val) for k, val in v.items()) + "}"
+    return "nil"
+print("return " + emit(json.loads(sys.stdin.read())))
+]])
+    local tmp = os.tmpname()
+    local f = assert(io.open(tmp, "wb")) f:write(str) f:close()
+    local out, code = utils_mod.exec(cmd .. " < " .. sh_q(tmp))
+    os.remove(tmp)
+    assert(code == 0, "decode failed: " .. tostring(out))
+    return assert(loadstring(out))()
+  end,
+}
+local watchers, ready_q = {}, {}
+local function pump(max_steps)
+  for _ = 1, max_steps do
+    while #ready_q > 0 do
+      local co = table.remove(ready_q, 1)
+      local ok, err = coroutine.resume(co)
+      assert(ok, "coroutine error: " .. tostring(err))
+    end
+    if #watchers == 0 then break end
+    local fds = ffi.new("struct pollfd[?]", #watchers)
+    for i, w in ipairs(watchers) do fds[i - 1].fd = w.fd; fds[i - 1].events = 1; fds[i - 1].revents = 0 end
+    assert(ffi.C.poll(fds, #watchers, 1000) >= 0)
+    local rem = {}
+    for i, w in ipairs(watchers) do
+      if fds[i - 1].revents ~= 0 then table.insert(ready_q, w.co) else table.insert(rem, w) end
+    end
+    watchers = rem
+  end
+end
+
+package.preload["millennium"] = function()
+  return {
+    version = function() return "3.0.0" end,
+    steam_path = function() return steam_root end,
+    ready = function() end,
+    start_coroutine = function(co) table.insert(ready_q, co) end,
+    yield_readable = function(fd) table.insert(watchers, { fd = fd, co = coroutine.running() }); coroutine.yield() end,
+  }
+end
+package.preload["fs"] = function() return fs_mod end
+package.preload["http"] = function() return { get = function() return nil, "fallback-called" end, download = function() return nil, "fallback-called" end } end
+package.preload["json"] = function() return json_mod end
+package.preload["logger"] = function() return { info = function() end, warn = function() end, error = function() end } end
+package.preload["utils"] = function() return utils_mod end
+
+-- Ensure invalid/missing CA bundle env vars are skipped cleanly in favor of a valid PEM bundle on disk.
+local backend = dofile(backend_path)
+local r = backend.refresh_proton_releases({ family = "salkim", force = true })
+assert(r.ok == true and r.started == true)
+pump(500)
+local st = backend.get_proton_manager_state()
+assert(st.families.salkim.releasesError == nil, "HTTPS fetch with invalid CA env vars should fall back to valid PEM bundle, got: " .. tostring(st.families.salkim.releasesError))
+assert(st.families.salkim.latest ~= nil, "expected live HTTPS release after CA bundle resolution")
+`;
+
+    execFileSync('luajit', ['-e', luaHarness], {
+      env: {
+        ...process.env,
+        HOME: homeDir,
+        XDG_CONFIG_HOME: configRoot,
+        PLM_TEST_CA_BUNDLE: path.join(tmpRoot, 'does-not-exist.pem'),
+        CURL_CA_BUNDLE: fakeNotPem,
+        SSL_CERT_FILE: path.join(tmpRoot, 'also-missing.pem'),
+      },
+      stdio: 'pipe',
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

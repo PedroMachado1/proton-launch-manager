@@ -2777,7 +2777,10 @@ local PM_CURLOPT_PROTOCOLS = 181
 local PM_CURLOPT_REDIR_PROTOCOLS = 182
 local PM_CURLOPT_PROTOCOLS_STR = 10318
 local PM_CURLOPT_REDIR_PROTOCOLS_STR = 10319
+local PM_CURLOPT_CAINFO = 10065
+local PM_CURLOPT_CAPATH = 10097
 local PM_CURLPROTO_HTTPS = 2
+local PM_CURLE_SSL_CACERT_BADFILE = 77
 local PM_CURLINFO_SIZE_DOWNLOAD_T = 0x600008
 local PM_CURLINFO_CONTENT_LENGTH_DOWNLOAD_T = 0x60000F
 local PM_CURLMSG_DONE = 1
@@ -3047,16 +3050,69 @@ local function pm_remove_tree(path)
 	return remove_tree(path)
 end
 
+local pm_ca_bundle_cache = nil
+local pm_ca_bundle_env_key = nil
+
+local function pm_is_valid_pem_file(path)
+	if type(path) ~= "string" or path == "" then
+		return false
+	end
+	local f = io.open(path, "rb")
+	if not f then
+		return false
+	end
+	local chunk = f:read(4096)
+	f:close()
+	return chunk ~= nil and chunk:find("-----BEGIN ", 1, true) ~= nil
+end
+
+local function pm_find_ca_bundle()
+	local env_test = os.getenv("PLM_TEST_CA_BUNDLE") or ""
+	local env_curl = os.getenv("CURL_CA_BUNDLE") or ""
+	local env_ssl = os.getenv("SSL_CERT_FILE") or ""
+	local env_key = env_test .. "\0" .. env_curl .. "\0" .. env_ssl
+
+	if pm_ca_bundle_env_key == env_key and pm_ca_bundle_cache and pm_is_valid_pem_file(pm_ca_bundle_cache) then
+		return pm_ca_bundle_cache
+	end
+
+	local candidates = {
+		env_test,
+		env_curl,
+		env_ssl,
+		"/etc/ssl/certs/ca-certificates.crt",
+		"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+		"/run/host/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+		"/run/host/etc/ssl/certs/ca-certificates.crt",
+		"/etc/pki/tls/certs/ca-bundle.crt",
+		"/run/host/etc/pki/tls/certs/ca-bundle.crt",
+		"/etc/ssl/ca-bundle.pem",
+		"/run/host/etc/ssl/ca-bundle.pem",
+		"/etc/ssl/cert.pem",
+		"/run/host/etc/ssl/cert.pem",
+	}
+
+	pm_ca_bundle_env_key = env_key
+	pm_ca_bundle_cache = nil
+	for _, candidate in ipairs(candidates) do
+		if pm_is_valid_pem_file(candidate) then
+			pm_ca_bundle_cache = candidate
+			return candidate
+		end
+	end
+	return nil
+end
+
 local function pm_download(url, dest_path, on_progress, is_cancelled)
 	if is_cancelled and is_cancelled() then
-		return nil, "cancelled"
+		return nil, "cancelled", nil
 	end
 
 	local curl = pm_in_coroutine() and pm_load_curl() or nil
 	if curl then
 		local file = ffi.C.fopen(dest_path, "wb")
 		if file == nil then
-			return nil, "cannot write " .. dest_path
+			return nil, "cannot write " .. dest_path, nil
 		end
 
 		local easy = curl.curl_easy_init()
@@ -3065,7 +3121,7 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 			if easy ~= nil then curl.curl_easy_cleanup(easy) end
 			if multi ~= nil then curl.curl_multi_cleanup(multi) end
 			ffi.C.fclose(file)
-			return nil, "failed to initialize libcurl"
+			return nil, "failed to initialize libcurl", nil
 		end
 
 		local err_buf = ffi.new("char[256]")
@@ -3085,6 +3141,14 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 		curl.curl_easy_setopt(easy, PM_CURLOPT_CONNECTTIMEOUT, as_long(30))
 		curl.curl_easy_setopt(easy, PM_CURLOPT_LOW_SPEED_LIMIT, as_long(1024))
 		curl.curl_easy_setopt(easy, PM_CURLOPT_LOW_SPEED_TIME, as_long(60))
+		if url:sub(1, 8) == "https://" then
+			-- SteamRT3 (Debian) runs host libcurl (e.g. Fedora) whose compiled-in CA path does not exist inside the container.
+			local ca_bundle = pm_find_ca_bundle()
+			if ca_bundle then
+				curl.curl_easy_setopt(easy, PM_CURLOPT_CAINFO, ca_bundle)
+				curl.curl_easy_setopt(easy, PM_CURLOPT_CAPATH, ffi.cast("void *", nil))
+			end
+		end
 		if os.getenv("PLM_TEST_ALLOW_LOCAL_URLS") ~= "1" then
 			if curl.curl_easy_setopt(easy, PM_CURLOPT_PROTOCOLS_STR, "https") ~= 0 then
 				curl.curl_easy_setopt(easy, PM_CURLOPT_PROTOCOLS, as_long(PM_CURLPROTO_HTTPS))
@@ -3106,7 +3170,7 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 			curl.curl_easy_cleanup(easy)
 			curl.curl_multi_cleanup(multi)
 			ffi.C.fclose(file)
-			return nil, "failed to create download timer: " .. tostring(ticker)
+			return nil, "failed to create download timer: " .. tostring(ticker), nil
 		end
 
 		local function perform()
@@ -3118,19 +3182,19 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 					status = curl.curl_multi_wait(multi, nil, 0, remaining, ready)
 				end
 				if status ~= 0 then
-					return ffi.string(curl.curl_multi_strerror(status))
+					return ffi.string(curl.curl_multi_strerror(status)), nil
 				end
 				if running[0] == 0 or remaining <= 0 then
-					return nil
+					return nil, nil
 				end
 			end
 		end
 
 		local function transfer()
 			while true do
-				local perf_err = perform()
+				local perf_err, perf_code = perform()
 				if perf_err then
-					return perf_err
+					return perf_err, perf_code
 				end
 				if on_progress then
 					curl.curl_easy_getinfo(easy, PM_CURLINFO_SIZE_DOWNLOAD_T, received)
@@ -3144,21 +3208,21 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 						code = msg.data.result
 					end
 					if code == 0 then
-						return nil
+						return nil, 0
 					end
 					if err_buf[0] ~= 0 then
-						return ffi.string(err_buf)
+						return ffi.string(err_buf), code
 					end
-					return ffi.string(curl.curl_easy_strerror(code))
+					return ffi.string(curl.curl_easy_strerror(code)), code
 				end
 				if is_cancelled and is_cancelled() then
-					return "cancelled"
+					return "cancelled", nil
 				end
 				pm_wait_timer(ticker)
 			end
 		end
 
-		local ok, result = pcall(transfer)
+		local ok, result, curl_code = pcall(transfer)
 		ffi.C.close(ticker)
 		curl.curl_multi_remove_handle(multi, easy)
 		curl.curl_easy_cleanup(easy)
@@ -3168,12 +3232,20 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 			error(result, 0)
 		end
 		if result then
-			return nil, result
+			local is_ca_err = curl_code == PM_CURLE_SSL_CACERT_BADFILE
+				or tostring(result):find("trust anchors", 1, true) ~= nil
+			if result ~= "cancelled" and is_ca_err and type(http.download) == "function" then
+				logger:warn("libcurl CA bundle error (" .. tostring(result) .. "), falling back to Millennium http.download")
+				pcall(fs.remove, dest_path)
+			else
+				return nil, result, curl_code
+			end
+		else
+			if close_rc ~= 0 then
+				return nil, "Failed to flush downloaded file (disk full?)", nil
+			end
+			return true, nil, 0
 		end
-		if close_rc ~= 0 then
-			return nil, "Failed to flush downloaded file (disk full?)"
-		end
-		return true, nil
 	end
 
 	local dl, dl_err = http.download(url, dest_path, {
@@ -3184,15 +3256,15 @@ local function pm_download(url, dest_path, on_progress, is_cancelled)
 	})
 	if is_cancelled and is_cancelled() then
 		pcall(fs.remove, dest_path)
-		return nil, "cancelled"
+		return nil, "cancelled", nil
 	end
 	if not dl or not dl.success or (dl.status and dl.status >= 400) then
-		return nil, tostring(dl_err or ("HTTP " .. tostring(dl and dl.status or "unknown")))
+		return nil, tostring(dl_err or ("HTTP " .. tostring(dl and dl.status or "unknown"))), nil
 	end
 	if on_progress and dl.bytes_written then
 		on_progress(tonumber(dl.bytes_written) or 0, tonumber(dl.bytes_written) or -1)
 	end
-	return true, nil
+	return true, nil, 0
 end
 
 local function pm_fetch(url, is_cancelled)
@@ -3201,7 +3273,7 @@ local function pm_fetch(url, is_cancelled)
 	end
 	if pm_in_coroutine() and pm_load_curl() then
 		local tmp = os.tmpname()
-		local call_ok, ok, err = pcall(pm_download, url, tmp, nil, is_cancelled)
+		local call_ok, ok, err, curl_code = pcall(pm_download, url, tmp, nil, is_cancelled)
 		local body = nil
 		if call_ok and ok then
 			body = read_file_bytes(tmp)
@@ -3211,12 +3283,19 @@ local function pm_fetch(url, is_cancelled)
 			return nil, tostring(ok)
 		end
 		if not ok then
-			return nil, err
-		end
-		if body == nil then
+			local is_ca_err = curl_code == PM_CURLE_SSL_CACERT_BADFILE
+				or tostring(err or ""):find("trust anchors", 1, true) ~= nil
+				or tostring(err or ""):find("CACERT", 1, true) ~= nil
+			if err ~= "cancelled" and is_ca_err and type(http.get) == "function" then
+				logger:warn("libcurl CA bundle error during fetch (" .. tostring(err) .. "), falling back to Millennium http.get")
+			else
+				return nil, err
+			end
+		elseif body == nil then
 			return nil, "could not read response"
+		else
+			return body, nil
 		end
-		return body, nil
 	end
 
 	local resp, err = http.get(url, {

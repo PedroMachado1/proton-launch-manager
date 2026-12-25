@@ -660,7 +660,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       archLabel: 'Architecture',
       installLocationLabel: 'Install folder',
       salkimVariants: {
-        x86_64_v3: 'x86_64_v3 (AVX2 — Recommended)',
+        x86_64_v3: 'x86_64_v3 (AVX2 · Default)',
         x86_64: 'x86_64 (Compatible)',
         x86_64_wow64: 'x86_64_wow64 (WoW64)',
       },
@@ -1066,7 +1066,7 @@ const UI_STRINGS_BY_LANG: Record<UiLanguage, UiStrings> = {
       archLabel: 'Arquitetura',
       installLocationLabel: 'Pasta de instalação',
       salkimVariants: {
-        x86_64_v3: 'x86_64_v3 (AVX2 — Padrão)',
+        x86_64_v3: 'x86_64_v3 (AVX2 · Padrão)',
         x86_64: 'x86_64 (Compatível)',
         x86_64_wow64: 'x86_64_wow64 (WoW64)',
       },

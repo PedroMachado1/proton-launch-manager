@@ -651,10 +651,15 @@ export function ProtonManagerPane({ language }: ProtonManagerPaneProps) {
           <h4 className="plm-pm-section-title">
             {strings.availableSectionTitle(allFamilyReleases.length)}
           </h4>
-          <span className="plm-pm-section-desc">
-            {familyState.releasesError || strings.availableDesc}
-          </span>
+          <span className="plm-pm-section-desc">{strings.availableDesc}</span>
         </div>
+
+        {familyState.releasesError && (
+          <div className="plm-banner plm-banner--error">
+            <ErrorIcon className="plm-banner-icon" />
+            <span className="plm-banner-text">{familyState.releasesError}</span>
+          </div>
+        )}
 
         <input
           type="text"
